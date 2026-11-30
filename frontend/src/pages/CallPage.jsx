@@ -13,7 +13,7 @@ import { useChatStore }  from '../store/chatStore';
 import { playRingSound } from '../utils/sounds';
 import { tr } from '../i18n';
 import { useUserAvatar } from '../utils/userAvatar';
-import { useBluetoothAudio, BluetoothPill } from '../components/BluetoothButton.jsx';
+import { useBluetoothAudio } from '../components/BluetoothButton.jsx';
 import { openAvatar } from '../components/AvatarViewer.jsx';
 import { NEON_BG, neonAvatar, neonPulse, neonBar, neonBtn, hangupBtn, headBtn } from '../components/callTheme.js';
 
@@ -338,6 +338,10 @@ export default function CallPage() {
   const fmt = (s) =>
     `${Math.floor(s / 60).toString().padStart(2, '0')}:${(s % 60).toString().padStart(2, '0')}`;
 
+  // Ancho de cada lado de la cabecera (iconos de 40 px + 8 de separación) para que el nombre quede centrado
+  const headIcons = Math.max(1, (bt.available ? 1 : 0) + (status === 'active' ? 1 : 0) + (camOn ? 1 : 0));
+  const headSide  = headIcons * 40 + (headIcons - 1) * 8;
+
   const statusText =
     status === 'calling' ? (isIncoming ? tr('Conectando...') : tr('Llamando...'))
     : status === 'error' ? tr('Error al conectar')
@@ -394,12 +398,15 @@ export default function CallPage() {
         <div style={{ height: 'env(safe-area-inset-top, 44px)', minHeight: 44 }} />
 
         {/* ── Cabecera ── */}
-        <div style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 16px', marginTop: 4 }}>
-          <button onClick={handleEnd} aria-label={tr('Volver')} style={headBtn()}>
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <polyline points="15 18 9 12 15 6"/>
-            </svg>
-          </button>
+        <div style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 16px', marginTop: 4, boxSizing: 'border-box' }}>
+          {/* Lado izquierdo con el mismo ancho que los iconos de la derecha → el nombre queda centrado */}
+          <div style={{ width: headSide, flexShrink: 0, display: 'flex' }}>
+            <button onClick={handleEnd} aria-label={tr('Volver')} style={headBtn()}>
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <polyline points="15 18 9 12 15 6"/>
+              </svg>
+            </button>
+          </div>
 
           <div style={{ textAlign: 'center', minWidth: 0, flex: 1, padding: '0 8px' }}>
             <p style={{ margin: 0, color: 'white', fontWeight: 700, fontSize: 18, letterSpacing: -0.3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
@@ -410,14 +417,29 @@ export default function CallPage() {
             )}
           </div>
 
-          {camOn ? (
-            <button onClick={handleFlip} aria-label={tr('Girar cámara')} title={tr('Girar cámara')} style={headBtn()}>
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M20 7h-3l-2-3H9L7 7H4a2 2 0 00-2 2v9a2 2 0 002 2h16a2 2 0 002-2V9a2 2 0 00-2-2z"/>
-                <path d="M9 13a3 3 0 015-2.2M15 13a3 3 0 01-5 2.2"/>
-              </svg>
-            </button>
-          ) : <div style={{ width: 40 }} />}
+          {/* Derecha: solo iconos — Bluetooth (con auriculares conectados), añadir participante y girar cámara */}
+          <div style={{ width: headSide, flexShrink: 0, display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            {bt.available && (
+              <button onClick={bt.toggle} aria-pressed={bt.on} aria-label={tr('Bluetooth')} title={tr('Bluetooth')} style={headBtn(bt.on)}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M7 7l10 10-5 5V2l5 5L7 17"/></svg>
+              </button>
+            )}
+            {status === 'active' && (
+              <button onClick={() => setShowInvite(true)} aria-label={tr('Añadir participante')} title={tr('Añadir participante')} style={headBtn()}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/>
+                </svg>
+              </button>
+            )}
+            {camOn && (
+              <button onClick={handleFlip} aria-label={tr('Girar cámara')} title={tr('Girar cámara')} style={headBtn()}>
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M20 7h-3l-2-3H9L7 7H4a2 2 0 00-2 2v9a2 2 0 002 2h16a2 2 0 002-2V9a2 2 0 00-2-2z"/>
+                  <path d="M9 13a3 3 0 015-2.2M15 13a3 3 0 01-5 2.2"/>
+                </svg>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* ── Avatar (oculto en videollamada) ── */}
@@ -455,30 +477,6 @@ export default function CallPage() {
 
         {camError && (
           <div style={{ marginBottom: 12, background: 'rgba(15,15,25,0.92)', color: 'white', padding: '8px 16px', borderRadius: 18, fontSize: 13, fontWeight: 600 }}>{tr('No se pudo encender la cámara')}</div>
-        )}
-
-        {/* ── Bluetooth (solo con auriculares conectados) + Añadir participante ── */}
-        {(status === 'active' || bt.available) && (
-          <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: 10 }}>
-            <BluetoothPill bt={bt} />
-            {status === 'active' && <button
-              onClick={() => setShowInvite(true)}
-              style={{
-                display: 'flex', alignItems: 'center', gap: 6,
-                background: 'rgba(6,20,48,0.6)',
-                border: '1px solid rgba(79,163,255,0.55)',
-                boxShadow: '0 0 12px rgba(79,163,255,0.3)',
-                borderRadius: 20, padding: '8px 18px',
-                color: 'white', fontSize: 13, fontWeight: 700, cursor: 'pointer',
-              }}
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/>
-                <circle cx="9" cy="7" r="4"/>
-                <line x1="19" y1="8" x2="19" y2="14"/>
-                <line x1="22" y1="11" x2="16" y2="11"/>
-              </svg>{tr('Añadir participante')}</button>}
-          </div>
         )}
 
         {/* ── Controles: Mic + Colgar ── */}
