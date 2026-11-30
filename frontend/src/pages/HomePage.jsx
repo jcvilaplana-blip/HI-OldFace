@@ -16,6 +16,7 @@ import NeonAvatar, { cardStyle, ringColorOf, RoundBtn, SectionLabel } from '../c
 import GroupsSheet from '../components/GroupsSheet.jsx';
 import StatusList, { prefetchStories } from '../components/StatusList.jsx';
 import { GroupCreateSheet } from '../components/GroupSheets.jsx';
+import DialPad from '../components/DialPad.jsx';
 import { tr, LOCALE } from '../i18n';
 import { useBackClose } from '../utils/backHandler';
 import { matches } from '../components/SearchBox.jsx';
@@ -323,8 +324,10 @@ function toUserId(phone) {
 function ContactosTab({ T, isDark, query = '' }) {
   const navigate = useNavigate();
   const { user } = useAuthStore();
-  const { contacts, loading, error, loadContacts, openSettings } = useContacts();
+  const { contacts, loading, error, loadContacts, openSettings, saveContact, deleteContact } = useContacts();
   const { sendVoiceCall, sendVideoCall } = useCallStore();
+  const [dialPad, setDialPad] = React.useState(false);   // teclado para añadir/eliminar contactos
+  useBackClose(dialPad, () => setDialPad(false));
   const [searchPhone, setSearchPhone] = React.useState('');
   const [searchResult, setSearchResult] = React.useState(null);
 
@@ -462,6 +465,23 @@ function ContactosTab({ T, isDark, query = '' }) {
     <div style={{ paddingBottom: 16 }}>
       {phoneSearchBlock}
 
+      {/* Añadir contacto: abre el teclado (marcador) para guardar o eliminar un número de la agenda */}
+      <button
+        onClick={() => setDialPad(true)}
+        style={{ ...cardStyle(T, isDark), width: 'calc(100% - 24px)', margin: '0 12px 8px', padding: '12px 14px', display: 'flex', alignItems: 'center', gap: 14, cursor: 'pointer' }}
+      >
+        <div style={{ width: 46, height: 46, borderRadius: '50%', background: BRAND, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+                      boxShadow: isDark ? '0 0 14px rgba(61,90,128,0.8)' : '0 4px 12px rgba(61,90,128,0.35)' }}>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/>
+          </svg>
+        </div>
+        <p style={{ flex: 1, textAlign: 'left', fontSize: 16, fontWeight: 800, color: T.textPrimary, margin: 0 }}>{tr('Añadir contacto')}</p>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill={T.textMuted} aria-hidden="true">
+          {[5, 12, 19].flatMap(y => [5, 12, 19].map(x => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.9" />))}
+        </svg>
+      </button>
+
       <button
         onClick={() => navigate('/contacts')}
         style={{ ...cardStyle(T, isDark), width: 'calc(100% - 24px)', margin: '0 12px', padding: '12px 14px', display: 'flex', alignItems: 'center', gap: 14, cursor: 'pointer' }}
@@ -469,7 +489,7 @@ function ContactosTab({ T, isDark, query = '' }) {
         <div style={{ width: 46, height: 46, borderRadius: '50%', background: BRAND, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
                       boxShadow: isDark ? '0 0 14px rgba(61,90,128,0.8)' : '0 4px 12px rgba(61,90,128,0.35)' }}>
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M12 4v16M4 12h16" />
+            <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/>
           </svg>
         </div>
         <p style={{ flex: 1, textAlign: 'left', fontSize: 16, fontWeight: 800, color: T.textPrimary, margin: 0 }}>{tr('Ver todos los contactos')}</p>
@@ -512,6 +532,16 @@ function ContactosTab({ T, isDark, query = '' }) {
           <p style={{ fontSize: 14, fontWeight: 600, margin: '0 0 12px' }}>{tr('No se encontraron contactos')}</p>
           <button onClick={loadContacts} style={{ background: 'transparent', color: BRAND, border: `1.5px solid ${BRAND}`, borderRadius: 14, padding: '8px 20px', fontWeight: 700, fontSize: 13, cursor: 'pointer' }}>{tr('Reintentar')}</button>
         </div>
+      )}
+
+      {/* Teclado para añadir o eliminar contactos (el mismo de la pantalla Contactos) */}
+      {dialPad && (
+        <DialPad T={T} isDark={isDark} contacts={contacts}
+          onClose={() => setDialPad(false)}
+          onSave={saveContact}
+          onDelete={(c) => deleteContact(c.id)}
+          onChat={(c) => { setDialPad(false); const id = toUserId(c.phone); navigate(`/chat/${id}`, { state: { chat: { id, name: c.name, participantId: id } } }); }}
+          onCall={(c) => { setDialPad(false); sendVoiceCall(toUserId(c.phone), c.name); }} />
       )}
     </div>
   );

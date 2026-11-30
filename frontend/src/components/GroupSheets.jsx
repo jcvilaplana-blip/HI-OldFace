@@ -73,12 +73,16 @@ export function CloseBtn({ T, isDark, onClick }) {
   );
 }
 
-export function Sheet({ T, isDark, title, subtitle, onClose, onBack, children, footer, z = 500 }) {
+export function Sheet({ T, isDark, title, subtitle, onClose, onBack, children, footer, z = 500, glow = false }) {
+  // glow: borde superior azul luminoso (hoja "Nuevo estado")
+  const glowStyle = !glow ? null : isDark
+    ? { background: 'linear-gradient(180deg, #0B2250 0%, #071636 100%)', borderTop: '1.5px solid rgba(79,163,255,0.65)', boxShadow: '0 -8px 32px rgba(79,163,255,0.35)' }
+    : { borderTop: '1.5px solid rgba(61,130,220,0.35)', boxShadow: '0 -8px 28px rgba(61,130,220,0.22)' };
   return (
     <div onClick={onClose} style={{ position: 'fixed', inset: 0, zIndex: z, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'flex-end' }}>
       <div onClick={e => e.stopPropagation()}
         style={{ width: '100%', maxHeight: '90vh', background: sheetBg(T, isDark), borderRadius: '24px 24px 0 0',
-                 display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                 display: 'flex', flexDirection: 'column', overflow: 'hidden', ...glowStyle }}>
         <SheetHandle isDark={isDark} />
         <div style={{ padding: '2px 16px 12px', display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
           {onBack && (

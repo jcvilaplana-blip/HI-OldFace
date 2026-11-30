@@ -36,4 +36,5 @@ export default {
   "Compartiendo tu pantalla": "Sharing your screen",
   "No se pudo compartir la pantalla": "Couldn't share the screen",
   "Parar": "Stop",
+  "Micrófono": "Microphone",
 };

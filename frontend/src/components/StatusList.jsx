@@ -478,29 +478,41 @@ function StatusCreator({ user, T, isDark, counts, limits, onClose, onPublished }
   };
 
   const nothing = !text.trim() && queue.length === 0;
+  // Aspecto "neón azul" (2026-11-30): tarjetas con borde y brillo azul, en claro y en oscuro
+  const ICON = isDark ? '#8CC4FF' : '#2F6FC4';
+  const neonCard = isDark
+    ? { background: 'rgba(14,40,90,0.55)', border: '1px solid rgba(79,163,255,0.45)', boxShadow: '0 0 10px rgba(79,163,255,0.22)' }
+    : { background: '#F2F7FF', border: '1px solid rgba(61,130,220,0.28)', boxShadow: '0 2px 10px rgba(61,110,180,0.10)' };
   const tileBtn = (label, enabled, onClick, icon) => (
     <button onClick={onClick} disabled={!enabled || !!busy}
-      style={{ flex: 1, padding: '12px 6px', borderRadius: 14, border: 'none', cursor: enabled ? 'pointer' : 'default', opacity: enabled ? 1 : 0.4,
-               background: isDark ? 'rgba(255,255,255,0.07)' : '#f1f5f9', color: T.textPrimary, fontWeight: 800, fontSize: 13,
+      style={{ flex: 1, padding: '12px 6px', borderRadius: 14, ...neonCard, cursor: enabled ? 'pointer' : 'default', opacity: enabled ? 1 : 0.4,
+               color: T.textPrimary, fontWeight: 800, fontSize: 13,
                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={BRAND} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">{icon}</svg>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={ICON} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">{icon}</svg>
       {label}
     </button>
   );
 
   return (
     <>
-      <Sheet T={T} isDark={isDark} title={tr('Nuevo estado')} onClose={() => !busy && onClose()}
+      <Sheet T={T} isDark={isDark} glow title={tr('Nuevo estado')} onClose={() => !busy && onClose()}
         subtitle={tr('Fotos {p0}/{image} · Vídeos {p2}/{video} · Total {p4}/{total}', { p0: counts.image + qImages, image: limits.image, p2: counts.video + qVideos, video: limits.video, p4: counts.total + qTotal, total: limits.total })}
         footer={<>
           {error && <p style={{ fontSize: 12, color: '#ef4444', margin: '0 0 8px', fontWeight: 600 }}>{error}</p>}
-          <PrimaryBtn onClick={publish} disabled={!!busy || nothing}>{busy || tr('Publicar')}</PrimaryBtn>
+          <button onClick={publish} disabled={!!busy || nothing}
+            style={{ width: '100%', padding: 15, borderRadius: 28, cursor: busy || nothing ? 'default' : 'pointer', color: 'white', fontWeight: 800, fontSize: 15,
+                     background: 'linear-gradient(135deg, #1E5FD0, #3B8CFF 55%, #1E5FD0)', border: '1px solid rgba(140,196,255,0.7)',
+                     opacity: busy || nothing ? 0.5 : 1, boxShadow: busy || nothing ? 'none' : '0 0 20px rgba(59,140,255,0.55)' }}>
+            {busy || tr('Publicar')}
+          </button>
           <p style={{ fontSize: 11, color: T.textMuted, textAlign: 'center', margin: '8px 0 0' }}>{tr('Los estados desaparecen a las 24 horas')}</p>
         </>}>
         <div style={{ padding: '14px 18px 4px', display: 'flex', flexDirection: 'column', gap: 12 }}>
           <textarea value={text} onChange={e => setText(e.target.value)} placeholder={tr('Escribe un estado de texto (opcional)…')} maxLength={300} rows={3}
             disabled={!text.trim() && left.total <= 0}
-            style={{ width: '100%', boxSizing: 'border-box', padding: 12, borderRadius: 14, border: `1.5px solid ${T.borderStrong}`,
+            style={{ width: '100%', boxSizing: 'border-box', padding: 12, borderRadius: 14,
+                     border: `1.5px solid ${isDark ? 'rgba(79,163,255,0.5)' : 'rgba(61,130,220,0.3)'}`,
+                     boxShadow: isDark ? 'inset 0 0 10px rgba(79,163,255,0.15)' : '0 2px 10px rgba(61,110,180,0.08)',
                      background: text.trim() ? color : T.bgInput, color: text.trim() ? 'white' : T.textPrimary, fontSize: 15, fontWeight: text.trim() ? 700 : 500,
                      resize: 'none', outline: 'none', fontFamily: 'inherit' }} />
           {text.trim() && (
@@ -557,9 +569,9 @@ function StatusCreator({ user, T, isDark, counts, limits, onClose, onPublished }
 
           {/* Quién puede verlo */}
           <button onClick={() => setShowPrivacy(true)} disabled={!!busy}
-            style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 14px', borderRadius: 14, border: `1px solid ${T.border}`,
-                     background: 'transparent', cursor: 'pointer', textAlign: 'left' }}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={BRAND} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+            style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 14px', borderRadius: 14, ...neonCard,
+                     cursor: 'pointer', textAlign: 'left' }}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={ICON} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
               <rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/>
             </svg>
             <span style={{ flex: 1, minWidth: 0 }}>

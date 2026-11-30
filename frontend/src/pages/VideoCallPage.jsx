@@ -17,9 +17,10 @@ import { ensureRtcConnected } from '../utils/rtcClient';
 import { playRingSound } from '../utils/sounds';
 import { tr } from '../i18n';
 import { useUserAvatar } from '../utils/userAvatar';
-import { useBluetoothAudio, BluetoothPill } from '../components/BluetoothButton.jsx';
+import { useBluetoothAudio } from '../components/BluetoothButton.jsx';
 import { openAvatar } from '../components/AvatarViewer.jsx';
 import { canShareScreen } from '../utils/screenShare';
+import { NEON_BG, neonAvatar, neonPulse, neonBar, neonBtn, hangupBtn, headBtn } from '../components/callTheme.js';
 
 const BACKEND = import.meta.env.VITE_BACKEND_URL || 'http://localhost:3001';
 
@@ -50,6 +51,7 @@ export default function VideoCallPage() {
   const [swapped,     setSwapped]     = useState(false);  // mi cámara en grande y la del otro en pequeño
   const [screenOn,    setScreenOn]    = useState(false);  // compartiendo mi pantalla en lugar de la cámara
   const [screenMsg,   setScreenMsg]   = useState('');
+  const [elapsed,     setElapsed]     = useState(0);      // segundos en llamada (contador de la cabecera)
   // Bluetooth: al quitarlo vuelve el altavoz (la videollamada va por el altavoz)
   const bt = useBluetoothAudio(() => window.OldFaceAudio?.enableSpeaker());
 
@@ -102,6 +104,15 @@ export default function VideoCallPage() {
     const interval = setInterval(playRingSound, 3000);
     return () => clearInterval(interval);
   }, [uiStatus, isIncoming]);
+
+  // ── Contador de la cabecera (solo se muestra) ─────────────────────────────
+  useEffect(() => {
+    if (uiStatus !== 'active') return;
+    const tick = () => setElapsed(startTimeRef.current ? Math.floor((Date.now() - startTimeRef.current) / 1000) : 0);
+    tick();
+    const iv = setInterval(tick, 1000);
+    return () => clearInterval(iv);
+  }, [uiStatus]);
 
   // ── Iniciar llamada al montar ─────────────────────────────────────────────
   useEffect(() => {
@@ -331,10 +342,12 @@ export default function VideoCallPage() {
   // Tocar la miniatura la cambia por la grande (solo 1:1 y con mi cámara encendida)
   const pipSwap = swapped && remotes.length === 1 && cameraOn && uiStatus === 'active';
   const pipBox = {
-    position: 'absolute', top: 'max(env(safe-area-inset-top, 16px), 16px)', right: 14, zIndex: 30,
+    position: 'absolute', top: 'calc(var(--sat, 0px) + 70px)', right: 14, zIndex: 30,
     width: 104, height: 146, borderRadius: 14, overflow: 'hidden', cursor: 'pointer',
-    border: '2px solid rgba(255,255,255,0.35)', background: '#1f2937', boxShadow: '0 4px 18px rgba(0,0,0,0.45)',
+    border: '2px solid rgba(79,163,255,0.85)', background: '#0A2550', boxShadow: '0 0 16px rgba(79,163,255,0.6)',
   };
+  const fmt = (s) => `${Math.floor(s / 60).toString().padStart(2, '0')}:${(s % 60).toString().padStart(2, '0')}`;
+  const shareOk = canShareScreen();
 
   // ─────────────────────────────────────────────────────────────────────────
   return (
@@ -367,7 +380,7 @@ export default function VideoCallPage() {
 
       {/* Aviso mientras se comparte la pantalla */}
       {screenOn && uiStatus === 'active' && (
-        <div style={{ position: 'absolute', top: 'max(env(safe-area-inset-top, 16px), 16px)', left: 14, zIndex: 40, display: 'flex', alignItems: 'center', gap: 8,
+        <div style={{ position: 'absolute', top: 'calc(var(--sat, 0px) + 70px)', left: 14, zIndex: 40, display: 'flex', alignItems: 'center', gap: 8,
                       background: '#dc2626', color: 'white', borderRadius: 20, padding: '7px 8px 7px 12px', fontSize: 13, fontWeight: 800,
                       boxShadow: '0 4px 14px rgba(220,38,38,0.5)', maxWidth: 'calc(100% - 140px)' }}>
           <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'white', flexShrink: 0, animation: 'recBlink 1s ease infinite' }} />
@@ -388,7 +401,7 @@ export default function VideoCallPage() {
       {uiStatus === 'connecting' && (
         <div style={{
           position: 'absolute', inset: 0, zIndex: 10,
-          background: 'linear-gradient(160deg, #3D5A80 0%, #111827 100%)',
+          background: NEON_BG,
           display: 'flex', flexDirection: 'column',
           alignItems: 'center', justifyContent: 'flex-start',
           paddingTop: 'max(env(safe-area-inset-top, 48px), 48px)',
@@ -398,24 +411,12 @@ export default function VideoCallPage() {
             <div style={{ position: 'relative', width: 140, height: 140, marginBottom: 28 }}>
               {!isIncoming && (
                 <>
-                  <div style={{
-                    position: 'absolute', inset: -20, borderRadius: '50%',
-                    background: 'rgba(255,255,255,0.08)',
-                    animation: 'vcPulse 2s ease-out infinite',
-                  }} />
-                  <div style={{
-                    position: 'absolute', inset: -10, borderRadius: '50%',
-                    background: 'rgba(255,255,255,0.12)',
-                    animation: 'vcPulse 2s ease-out infinite 0.4s',
-                  }} />
+                  <div style={{ ...neonPulse(-20), animation: 'vcPulse 2s ease-out infinite' }} />
+                  <div style={{ ...neonPulse(-10), animation: 'vcPulse 2s ease-out infinite 0.4s' }} />
                 </>
               )}
               <div onClick={() => openAvatar(calleeAvatar, calleeName)} style={{
-                width: 140, height: 140, borderRadius: '50%', cursor: calleeAvatar ? 'pointer' : 'default',
-                background: 'rgba(255,255,255,0.15)',
-                border: '3px solid rgba(255,255,255,0.25)',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                position: 'relative', overflow: 'hidden',
+                ...neonAvatar(140), cursor: calleeAvatar ? 'pointer' : 'default',
               }}>
                 {calleeAvatar
                   ? <img src={calleeAvatar} alt={calleeName} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
@@ -444,12 +445,7 @@ export default function VideoCallPage() {
           zIndex: 20,
           display: 'flex', flexDirection: 'column', alignItems: 'center',
         }}>
-          <button onClick={handleCancel} style={{
-            width: 68, height: 68, borderRadius: '50%',
-            background: '#ef4444', border: 'none', cursor: 'pointer',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            boxShadow: '0 6px 24px rgba(239,68,68,0.5)',
-          }}>
+          <button onClick={handleCancel} aria-label={tr('Colgar')} style={hangupBtn(68)}>
             <PhoneIcon size={30} />
           </button>
           <p style={{ fontSize: 12, color: 'rgba(255,255,255,0.4)', margin: '8px 0 0' }}>
@@ -458,108 +454,74 @@ export default function VideoCallPage() {
         </div>
       )}
 
-      {/* ── Bluetooth (solo con auriculares conectados) + Invitar — encima de los controles principales ── */}
+      {/* ── Cabecera durante la llamada: volver (colgar), "Videollamada" + tiempo, Bluetooth y añadir participante ── */}
       {uiStatus === 'active' && (
         <div style={{
-          position: 'fixed',
-          top: '68%',
-          left: 0, right: 0,
-          zIndex: 200,
-          display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: 10,
+          position: 'fixed', top: 0, left: 0, right: 0, zIndex: 200,
+          padding: 'calc(var(--sat, 0px) + 12px) 14px 26px',
+          background: 'linear-gradient(rgba(3,11,31,0.75), transparent)',
+          display: 'flex', alignItems: 'center', gap: 10,
         }}>
-          <BluetoothPill bt={bt} />
-          <button
-            onClick={() => setShowInvite(true)}
-            style={{
-              pointerEvents: 'all',
-              display: 'flex', alignItems: 'center', gap: 6,
-              background: 'rgba(255,255,255,0.18)',
-              border: '1px solid rgba(255,255,255,0.3)',
-              borderRadius: 20, padding: '8px 18px',
-              color: 'white', fontSize: 13, fontWeight: 700,
-              cursor: 'pointer',
-            }}
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/>
-              <circle cx="9" cy="7" r="4"/>
-              <line x1="19" y1="8" x2="19" y2="14"/>
-              <line x1="22" y1="11" x2="16" y2="11"/>
-            </svg>{tr('Añadir participante')}</button>
-          {canShareScreen() && (
-            <button
-              onClick={handleScreenToggle}
-              style={{
-                pointerEvents: 'all',
-                display: 'flex', alignItems: 'center', gap: 6,
-                background: screenOn ? '#dc2626' : 'rgba(255,255,255,0.18)',
-                border: `1px solid ${screenOn ? '#fca5a5' : 'rgba(255,255,255,0.3)'}`,
-                borderRadius: 20, padding: '8px 18px',
-                color: 'white', fontSize: 13, fontWeight: 700,
-                cursor: 'pointer',
-              }}
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>{!screenOn && <path d="M12 13V8M9.5 10.5L12 8l2.5 2.5"/>}
-              </svg>{screenOn ? tr('Dejar de compartir') : tr('Compartir pantalla')}</button>
+          <button onClick={handleCancel} aria-label={tr('Colgar')} title={tr('Colgar')} style={headBtn()}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+          </button>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <p style={{ margin: 0, color: 'white', fontSize: 15, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                        textShadow: '0 0 10px rgba(79,163,255,0.6)' }}>
+              {remotes.length > 1 ? tr('Videollamada') : (calleeName || tr('Videollamada'))}
+            </p>
+            <p style={{ margin: '2px 0 0', color: 'rgba(200,225,255,0.85)', fontSize: 12, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 5 }}>
+              <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#4ade80', boxShadow: '0 0 6px #4ade80' }} />
+              {fmt(elapsed)}
+            </p>
+          </div>
+          {bt.available && (
+            <button onClick={bt.toggle} aria-pressed={bt.on} aria-label={tr('Bluetooth')} title={tr('Bluetooth')} style={headBtn(bt.on)}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M7 7l10 10-5 5V2l5 5L7 17"/></svg>
+            </button>
           )}
+          <button onClick={() => setShowInvite(true)} aria-label={tr('Añadir participante')} title={tr('Añadir participante')} style={headBtn()}>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/>
+            </svg>
+          </button>
         </div>
       )}
 
-      {/* ── Controles durante llamada activa ─────────────────────────────────────
-           Una sola fila: [Mic] [Colgar] [Cámara] al 78% del alto.
-           En Samsung 900px: 78% = 702px desde arriba = 198px desde abajo → libre del nav bar. */}
+      {/* ── Controles durante la llamada: barra luminosa con etiquetas
+           [Cambiar] [Micrófono] [Colgar] [Cámara] [Compartir] (Compartir solo si el móvil puede) ── */}
       {uiStatus === 'active' && (
         <div style={{
-          position: 'fixed',
-          top: '78%',
-          left: 0, right: 0,
-          zIndex: 200,
-          pointerEvents: 'none',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          gap: 18,
+          position: 'fixed', left: 12, right: 12, zIndex: 200,
+          bottom: 'calc(var(--sab, 0px) + 22px)',
+          display: 'flex', justifyContent: 'center',
         }}>
-          <CallButton
-            active={false}
-            onPress={handleFlip}
-            label={tr('Girar cámara')}
-            disabled={!cameraOn || screenOn}
-          >
-            <FlipCameraIcon />
-          </CallButton>
-
-          <CallButton
-            active={!micOn}
-            activeColor="rgba(255,255,255,0.35)"
-            onPress={handleMicToggle}
-            label={micOn ? tr('Silenciar') : tr('Activar mic')}
-          >
-            {micOn ? <MicOnIcon /> : <MicOffIcon />}
-          </CallButton>
-
-          {/* Botón colgar — más grande, en el centro */}
-          <button
-            onClick={handleCancel}
-            style={{
-              pointerEvents: 'all',
-              width: 70, height: 70, borderRadius: '50%',
-              background: '#ef4444', border: 'none', cursor: 'pointer',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              boxShadow: '0 6px 28px rgba(239,68,68,0.65)',
-            }}
-          >
-            <PhoneIcon size={28} />
-          </button>
-
-          <CallButton
-            active={!cameraOn}
-            activeColor="rgba(255,255,255,0.35)"
-            onPress={handleCameraToggle}
-            disabled={screenOn}
-            label={cameraOn ? tr('Apagar cám.') : tr('Activar cám.')}
-          >
-            {cameraOn ? <CameraOnIcon /> : <CameraOffIcon />}
-          </CallButton>
+          <div style={{ ...neonBar, borderRadius: 34, width: '100%', maxWidth: 440, padding: '10px 8px 8px',
+                        display: 'flex', alignItems: 'flex-start', justifyContent: 'space-around', gap: 4 }}>
+            <CallButton onPress={handleFlip} label={tr('Cambiar')} disabled={!cameraOn || screenOn}>
+              <FlipCameraIcon />
+            </CallButton>
+            <CallButton active={!micOn} onPress={handleMicToggle} label={tr('Micrófono')}>
+              {micOn ? <MicOnIcon /> : <MicOffIcon />}
+            </CallButton>
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5 }}>
+              <button onClick={handleCancel} aria-label={tr('Colgar')} style={hangupBtn(52)}>
+                <PhoneIcon size={24} />
+              </button>
+              <span style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.8)', fontWeight: 600 }}>{tr('Colgar')}</span>
+            </div>
+            <CallButton active={!cameraOn} onPress={handleCameraToggle} disabled={screenOn} label={tr('Cámara')}>
+              {cameraOn ? <CameraOnIcon /> : <CameraOffIcon />}
+            </CallButton>
+            {shareOk && (
+              <CallButton active={screenOn} danger={screenOn} onPress={handleScreenToggle}
+                label={screenOn ? tr('Parar') : tr('Compartir')}>
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>{!screenOn && <path d="M12 13V8M9.5 10.5L12 8l2.5 2.5"/>}
+                </svg>
+              </CallButton>
+            )}
+          </div>
         </div>
       )}
 
@@ -662,7 +624,7 @@ export default function VideoCallPage() {
       {uiStatus === 'error' && (
         <div style={{
           position: 'absolute', inset: 0, zIndex: 10,
-          background: '#111827',
+          background: NEON_BG,
           display: 'flex', flexDirection: 'column',
           alignItems: 'center', justifyContent: 'center', gap: 16,
         }}>
@@ -728,25 +690,22 @@ function RemoteTile({ stream, name, videoOff, showName, small = false }) {
   );
 }
 
-function CallButton({ children, active, activeColor, onPress, label, disabled }) {
+/** Botón de la barra de controles con su etiqueta debajo (danger = rojo, p. ej. compartiendo pantalla) */
+function CallButton({ children, active, danger, onPress, label, disabled }) {
+  const base = neonBtn({ active, disabled, size: 46 });
   return (
-    <button
-      onClick={onPress}
-      title={label}
-      aria-label={label}
-      disabled={disabled}
-      style={{
-        pointerEvents: 'all',
-        width: 56, height: 56, borderRadius: '50%', border: 'none', cursor: disabled ? 'default' : 'pointer',
-        opacity: disabled ? 0.4 : 1,
-        background: active ? activeColor : 'rgba(255,255,255,0.15)',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        flexShrink: 0,
-        transition: 'background 0.15s',
-      }}
-    >
-      {children}
-    </button>
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5, minWidth: 52 }}>
+      <button
+        onClick={onPress}
+        title={label}
+        aria-label={label}
+        disabled={disabled}
+        style={danger ? { ...base, background: '#dc2626', border: '1px solid #fca5a5', boxShadow: '0 0 14px rgba(220,38,38,0.7)' } : base}
+      >
+        {children}
+      </button>
+      <span style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.8)', fontWeight: 600, opacity: disabled ? 0.5 : 1, whiteSpace: 'nowrap' }}>{label}</span>
+    </div>
   );
 }
 

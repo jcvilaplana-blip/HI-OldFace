@@ -15,6 +15,7 @@ import { tr } from '../i18n';
 import { useUserAvatar } from '../utils/userAvatar';
 import { useBluetoothAudio, BluetoothPill } from '../components/BluetoothButton.jsx';
 import { openAvatar } from '../components/AvatarViewer.jsx';
+import { NEON_BG, neonAvatar, neonPulse, neonBar, neonBtn, hangupBtn, headBtn } from '../components/callTheme.js';
 
 const BACKEND = import.meta.env.VITE_BACKEND_URL || 'http://localhost:3001';
 
@@ -344,7 +345,7 @@ export default function CallPage() {
 
   // ── Render ────────────────────────────────────────────────────────────────
   return (
-    <div style={{ position: 'fixed', inset: 0, background: '#1c1c1e', zIndex: 50, overflow: 'hidden' }}>
+    <div style={{ position: 'fixed', inset: 0, background: NEON_BG, zIndex: 50, overflow: 'hidden' }}>
 
       {/* Elementos <audio> de los participantes (sin UI) */}
       <div ref={audioBoxRef} style={{ display: 'none' }} />
@@ -367,7 +368,7 @@ export default function CallPage() {
         <div onClick={() => setSwapped(s => !s)}
           style={{ position: 'absolute', zIndex: 5, top: 'calc(env(safe-area-inset-top, 44px) + 70px)', right: 14,
                    width: 104, height: 146, borderRadius: 14, overflow: 'hidden', cursor: 'pointer',
-                   border: '2px solid rgba(255,255,255,0.35)', boxShadow: '0 4px 18px rgba(0,0,0,0.45)', background: '#1f2937' }}>
+                   border: '2px solid rgba(79,163,255,0.85)', boxShadow: '0 0 16px rgba(79,163,255,0.6)', background: '#0A2550' }}>
           {pipSwap
             ? <VideoEl stream={remoteVideo[1].stream} />
             : <VideoEl stream={localStream} mirror={facing === 'user'} />}
@@ -394,27 +395,29 @@ export default function CallPage() {
 
         {/* ── Cabecera ── */}
         <div style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 16px', marginTop: 4 }}>
-          <button onClick={handleEnd}
-            style={{ width: 44, height: 44, borderRadius: '50%', background: 'rgba(255,255,255,0.10)', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <button onClick={handleEnd} aria-label={tr('Volver')} style={headBtn()}>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
               <polyline points="15 18 9 12 15 6"/>
             </svg>
           </button>
 
-          <div style={{ textAlign: 'center' }}>
-            <p style={{ margin: 0, color: 'white', fontWeight: 700, fontSize: 18, letterSpacing: -0.3 }}>{calleeName}</p>
-            <p style={{ margin: '3px 0 0', color: 'rgba(255,255,255,0.5)', fontSize: 13, fontWeight: 500 }}>{statusText}</p>
+          <div style={{ textAlign: 'center', minWidth: 0, flex: 1, padding: '0 8px' }}>
+            <p style={{ margin: 0, color: 'white', fontWeight: 700, fontSize: 18, letterSpacing: -0.3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                        textShadow: '0 0 12px rgba(79,163,255,0.55)' }}>{calleeName}</p>
+            <p style={{ margin: '3px 0 0', color: 'rgba(200,225,255,0.75)', fontSize: 13, fontWeight: 500 }}>{statusText}</p>
+            {status === 'calling' && (
+              <p style={{ margin: '2px 0 0', color: 'white', fontSize: 18, letterSpacing: 3, lineHeight: 1, animation: 'ocDots 1.4s ease-in-out infinite' }}>•••</p>
+            )}
           </div>
 
           {camOn ? (
-            <button onClick={handleFlip} aria-label={tr('Girar cámara')} title={tr('Girar cámara')}
-              style={{ width: 44, height: 44, borderRadius: '50%', background: 'rgba(255,255,255,0.18)', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <button onClick={handleFlip} aria-label={tr('Girar cámara')} title={tr('Girar cámara')} style={headBtn()}>
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M20 7h-3l-2-3H9L7 7H4a2 2 0 00-2 2v9a2 2 0 002 2h16a2 2 0 002-2V9a2 2 0 00-2-2z"/>
                 <path d="M9 13a3 3 0 015-2.2M15 13a3 3 0 01-5 2.2"/>
               </svg>
             </button>
-          ) : <div style={{ width: 44 }} />}
+          ) : <div style={{ width: 40 }} />}
         </div>
 
         {/* ── Avatar (oculto en videollamada) ── */}
@@ -422,12 +425,12 @@ export default function CallPage() {
           <div style={{ position: 'relative', display: videoMode ? 'none' : 'flex', alignItems: 'center', justifyContent: 'center' }}>
             {status === 'calling' && (
               <>
-                <div key={`p1-${animKey}`} style={{ position: 'absolute', inset: -32, borderRadius: '50%', background: 'rgba(255,255,255,0.05)', animation: 'ocPulse 2.4s ease-out infinite' }} />
-                <div key={`p2-${animKey}`} style={{ position: 'absolute', inset: -16, borderRadius: '50%', background: 'rgba(255,255,255,0.08)', animation: 'ocPulse 2.4s ease-out infinite 0.6s' }} />
+                <div key={`p1-${animKey}`} style={neonPulse(-32)} />
+                <div key={`p2-${animKey}`} style={neonPulse(-16, 0.6)} />
               </>
             )}
             <div onClick={() => openAvatar(contactAvatar, calleeName)}
-              style={{ width: 190, height: 190, borderRadius: '50%', overflow: 'hidden', position: 'relative', zIndex: 2, border: '3px solid rgba(255,255,255,0.12)', background: 'rgba(255,255,255,0.08)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: contactAvatar ? 'pointer' : 'default' }}>
+              style={{ ...neonAvatar(190), cursor: contactAvatar ? 'pointer' : 'default' }}>
               {contactAvatar
                 ? <img src={contactAvatar} alt={calleeName} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                 : <span style={{ color: 'white', fontSize: 76, fontWeight: 900, lineHeight: 1 }}>{calleeName?.[0]?.toUpperCase() || '?'}</span>
@@ -462,8 +465,9 @@ export default function CallPage() {
               onClick={() => setShowInvite(true)}
               style={{
                 display: 'flex', alignItems: 'center', gap: 6,
-                background: 'rgba(255,255,255,0.18)',
-                border: '1px solid rgba(255,255,255,0.3)',
+                background: 'rgba(6,20,48,0.6)',
+                border: '1px solid rgba(79,163,255,0.55)',
+                boxShadow: '0 0 12px rgba(79,163,255,0.3)',
                 borderRadius: 20, padding: '8px 18px',
                 color: 'white', fontSize: 13, fontWeight: 700, cursor: 'pointer',
               }}
@@ -480,14 +484,12 @@ export default function CallPage() {
         {/* ── Controles: Mic + Colgar ── */}
         <div style={{ width: '100%', padding: '0 20px', marginBottom: 44 }}>
           <div style={{
-            background: 'rgba(44,44,46,0.97)',
-            borderRadius: 60,
-            padding: '16px 14px',
+            ...neonBar,
+            padding: '12px 14px',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-around',
             gap: 8,
-            boxShadow: '0 8px 40px rgba(0,0,0,0.5)',
           }}>
 
             {/* Micrófono */}
@@ -521,13 +523,8 @@ export default function CallPage() {
             </CtrlBtn>
 
             {/* Colgar */}
-            <button onClick={handleEnd} style={{
-              width: 72, height: 72, borderRadius: '50%',
-              background: '#ef4444', border: 'none', cursor: 'pointer',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              boxShadow: '0 6px 24px rgba(239,68,68,0.55)', flexShrink: 0,
-            }}>
-              <svg width="30" height="30" viewBox="0 0 24 24" fill="white" style={{ transform: 'rotate(135deg)' }}>
+            <button onClick={handleEnd} aria-label={tr('Colgar')} style={hangupBtn(64)}>
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="white" style={{ transform: 'rotate(135deg)' }}>
                 <path d="M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z"/>
               </svg>
             </button>
@@ -629,6 +626,10 @@ export default function CallPage() {
           0%   { transform: scale(1);   opacity: 1; }
           100% { transform: scale(1.5); opacity: 0; }
         }
+        @keyframes ocDots {
+          0%, 100% { opacity: 0.35; }
+          50%      { opacity: 1; }
+        }
       `}</style>
     </div>
   );
@@ -649,13 +650,7 @@ function VideoEl({ stream, mirror }) {
 
 function CtrlBtn({ children, active, onPress, label, disabled }) {
   return (
-    <button onClick={onPress} title={label} aria-label={label} disabled={disabled} style={{
-      opacity: disabled ? 0.4 : 1,
-      width: 56, height: 56, borderRadius: '50%', border: 'none', cursor: disabled ? 'default' : 'pointer',
-      background: active ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.08)',
-      display: 'flex', alignItems: 'center', justifyContent: 'center',
-      transition: 'background 0.15s', flexShrink: 0,
-    }}>
+    <button onClick={onPress} title={label} aria-label={label} disabled={disabled} style={neonBtn({ active, disabled })}>
       {children}
     </button>
   );
