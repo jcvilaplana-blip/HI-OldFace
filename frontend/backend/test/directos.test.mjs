@@ -67,7 +67,18 @@ const env = { ...process.env, PORT, RTC_SECRET: SECRET, NODE_PATH: path.join(SRC
               DB_SOURCE: 'off', FFMPEG_PATH: 'none', AI_MEDIA: 'off', PUBLIC_FILES_URL: `${BASE}/files/`,
               STRIPE_API_BASE: `http://127.0.0.1:${stripeSrv.address().port}`, STRIPE_SECRET_KEY: 'sk_test_x', STRIPE_PUBLISHABLE_KEY: 'pk_test_x',
               STRIPE_WEBHOOK_SECRET: WHSEC };
-delete env.RTC_INTERNAL_URL;
+// Servidor RTC simulado: espectadores de cada directo (solo con el secreto interno); el resto de llamadas, 404
+let rtcBadSecret = 0;
+const rtcSrv = http.createServer((req, res) => {
+  if (req.url === '/rtc/internal/lives/viewers') {
+    if (req.headers['x-internal-secret'] !== SECRET) { rtcBadSecret++; res.writeHead(401); return res.end('{}'); }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ viewers: { d1: 7, d0: 3, ajeno: 99 } }));
+  }
+  res.writeHead(404); res.end('{}');
+});
+await new Promise(r => rtcSrv.listen(0, '127.0.0.1', r));
+env.RTC_INTERNAL_URL = `http://127.0.0.1:${rtcSrv.address().port}`;
 const srv = spawn(process.execPath, ['server.js'], { cwd: DIR, env, stdio: ['ignore', 'pipe', 'pipe'] });
 let log = ''; srv.stdout.on('data', d => log += d); srv.stderr.on('data', d => log += d);
 
@@ -93,6 +104,9 @@ try {
   // ── Solo contactos ──
   const dirH = (await call('GET', `/directos?userId=${H}`, null, as(H))).body.directos || [];
   check('una visibilidad desconocida pasa a "solo contactos"', dirH.every(d => d.visibility === 'contacts') && dirH.length === 2);
+  check('espectadores: cada directo en vivo trae los suyos del servidor RTC', dirH.find(d => d.id === 'd1')?.viewers === 7 && dirH.find(d => d.id === 'd0')?.viewers === 3,
+        JSON.stringify(dirH.map(d => [d.id, d.viewers])));
+  check('espectadores: la API pide los números con el secreto interno', rtcBadSecret === 0);
   check('X (no contacto) no ve ningún directo', ((await call('GET', `/directos?userId=${X}`, null, as(X))).body.directos || []).length === 0);
   check('X: GET /directos/d1 → 404', (await call('GET', `/directos/d1?userId=${X}`, null, as(X))).status === 404);
   check('X: el servidor RTC tampoco lo obtiene (404)', (await call('GET', `/directos/d1?userId=${X}`, null, internal)).status === 404);
@@ -159,6 +173,32 @@ try {
   check('C1 ya puede ver d1 (canWatch, también en vivo)', (await call('GET', `/directos/d1?userId=${C1}`, null, internal)).body.canWatch === true);
   r1 = (await recOf(C1))[0];
   check('C1 recibe el enlace de la grabación', r1.locked === false && /live_d1\.webm\?e=/.test(r1.url || ''));
+  // ── Me gusta y comentarios de las grabaciones (2026-12-02) ──
+  {
+    const R = '/directos/recordings/r1';
+    check('grabación: me gusta sin sesión → 401', (await call('POST', `${R}/like`, { userId: C1 })).status === 401);
+    check('grabación: C2 sin pase no puede dar me gusta (404)', (await call('POST', `${R}/like`, { userId: C2 }, as(C2))).status === 404);
+    check('grabación: X (no contacto) no puede dar me gusta (404)', (await call('POST', `${R}/like`, { userId: X }, as(X))).status === 404);
+    const l1 = (await call('POST', `${R}/like`, { userId: C1 }, as(C1))).body;
+    const l2 = (await call('POST', `${R}/like`, { userId: C1 }, as(C1))).body;
+    check('grabación: me gusta de C1 cuenta una vez', l1.likes === 1 && l2.likes === 1 && l2.liked === true, JSON.stringify([l1, l2]));
+    const lH = (await call('POST', `${R}/like`, { userId: H }, as(H))).body;
+    check('grabación: también su dueño', lH.likes === 2);
+    const rC1 = (await recOf(C1))[0];
+    check('grabación: la lista trae likes y liked, pero no quién', rC1.likes === 2 && rC1.liked === true && rC1.likedBy === undefined && rC1.recComments === undefined, JSON.stringify(rC1));
+    check('grabación: quitar el me gusta', (await call('DELETE', `${R}/like?userId=${C1}`, null, as(C1))).body.likes === 1);
+    check('grabación: comentar sin pase → 404', (await call('POST', `${R}/comments`, { userId: C2, text: 'hola' }, as(C2))).status === 404);
+    check('grabación: leer comentarios sin pase → 404', (await call('GET', `${R}/comments?userId=${C2}`, null, as(C2))).status === 404);
+    check('grabación: comentario vacío → 400', (await call('POST', `${R}/comments`, { userId: C1, text: '   ' }, as(C1))).status === 400);
+    const c1 = (await call('POST', `${R}/comments`, { userId: C1, text: '¡Qué bueno!' }, as(C1))).body;
+    check('grabación: C1 comenta', c1.comment?.text === '¡Qué bueno!' && c1.comments === 1 && c1.comment.canDelete === true, JSON.stringify(c1));
+    const listH = (await call('GET', `${R}/comments?userId=${H}`, null, as(H))).body;
+    check('grabación: el dueño lo ve y puede borrarlo', listH.comments?.length === 1 && listH.comments[0].canDelete === true && listH.comments[0].author.name === 'U2');
+    check('grabación: la lista cuenta los comentarios', (await recOf(C1))[0].comments === 1);
+    const c3 = (await call('POST', `${R}/comments`, { userId: H, text: 'Gracias' }, as(H))).body.comment;
+    check('grabación: C1 no puede borrar el comentario del dueño (404)', (await call('DELETE', `${R}/comments/${c3.id}?userId=${C1}`, null, as(C1))).status === 404);
+    check('grabación: el dueño borra el de C1', (await call('DELETE', `${R}/comments/${c1.comment.id}?userId=${H}`, null, as(H))).body.comments === 1);
+  }
   check('C2 sigue bloqueado', (await call('GET', `/directos/d1?userId=${C2}`, null, internal)).body.canWatch === false);
   check('aviso con firma falsa → 400', (await webhook({ type: 'payment_intent.succeeded', data: { object: { id: pi.id } } }, 'whsec_otro')).status === 400);
   check('aviso de un cobro ajeno (taxi) → 200 y se ignora', (await webhook({ type: 'payment_intent.succeeded', data: { object: { id: 'pi_taxi', metadata: { kind: 'topup' } } } })).status === 200
@@ -214,7 +254,7 @@ try {
 } catch (e) {
   fail++; console.log('FALLO  excepción', e.stack);
 } finally {
-  srv.kill(); stripeSrv.close();
+  srv.kill(); rtcSrv.close(); stripeSrv.close();
   if (fail) console.log(log.slice(-3000));
   console.log(`\n${ok} OK · ${fail} fallos`);
   await new Promise(r => setTimeout(r, 500));

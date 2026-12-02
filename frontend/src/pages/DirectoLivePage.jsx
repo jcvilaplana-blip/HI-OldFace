@@ -16,13 +16,16 @@ import { saveDirecto, formatMoney, listDirectos } from '../utils/directos';
 import * as social from '../utils/social';
 import { useBackClose } from '../utils/backHandler';
 import { PaySheet } from '../components/LivePay';
-import { useSocialTheme, ChannelAvatar, Icon } from '../components/SocialUI.jsx';
+import { ListRow } from '../components/SocialPlayer.jsx';
+import { useSocialTheme, ChannelAvatar, Icon, Verified } from '../components/SocialUI.jsx';
 import { tr, LOCALE } from '../i18n';
 
 const BACKEND = import.meta.env.VITE_BACKEND_URL || 'http://localhost:3001';
 const RED     = '#F0174B';   // el rojo de Social y Directos
-const HEART_COLORS = ['#ef4444', '#ec4899', '#f97316', '#eab308', '#a855f7', '#3b82f6'];
+const HEART_COLORS = ['#F0174B', '#FF2E63', '#E11D48', '#FF4D6D', '#F43F5E'];
 
+/** Tiempo del directo en el reproductor: "00:12:34" */
+const clock = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); const p = (n) => String(Math.floor(n)).padStart(2, '0'); return `${p(s / 3600)}:${p((s % 3600) / 60)}:${p(s % 60)}`; };
 function fmtElapsed(ms) {
   const s = Math.max(0, Math.floor(ms / 1000));
   const h = Math.floor(s / 3600);
@@ -78,6 +81,9 @@ function DirectoLive() {
   const [full,      setFull]      = useState(false);
   const [others,    setOthers]    = useState([]);       // otros directos en vivo que puedo ver
   const [creatorCh, setCreatorCh] = useState(null);     // canal de Social del anfitrión (para Seguir)
+  const [menuOpen,  setMenuOpen]  = useState(false);    // ••• de la pantalla completa
+  const [emojiOpen, setEmojiOpen] = useState(false);    // emojis rápidos al comentar
+  const [paused,    setPaused]    = useState(false);    // reproductor: imagen parada (el directo sigue)
 
   const isHost = !!directo && directo.creatorId === user?.id;
   const hostId = directo?.creatorId;
@@ -291,6 +297,11 @@ function DirectoLive() {
   };
 
   const close = () => { cleanup(); navigate(-1); };
+  const togglePause = () => {
+    const next = !paused;
+    document.querySelectorAll('video[data-live]').forEach(v => { if (next) v.pause(); else v.play().catch(() => {}); });
+    setPaused(next);
+  };
 
   // ── Escenario: anfitrión + invitados ──────────────────────────────────────
   const stage = [];
@@ -382,12 +393,11 @@ function DirectoLive() {
 
   // ── Reproductor con "Más directos" debajo (espectadores) ──
   if (!full) {
-    const chipBtn = { display: 'flex', alignItems: 'center', gap: 6, background: S.chip, color: S.text, border: `1px solid ${S.border}`, borderRadius: 999, padding: '8px 14px', fontSize: 13.5, fontWeight: 700, cursor: 'pointer' };
+    const chipBtn = { display: 'flex', alignItems: 'center', gap: 6, background: S.isDark ? S.card : S.chip, color: S.text, border: `1px solid ${S.border}`, borderRadius: 999, padding: '8px 14px', fontSize: 13.5, cursor: 'pointer', whiteSpace: 'nowrap' };
     return (
       <div style={{ position: 'fixed', inset: 0, zIndex: 50, background: S.bg, color: S.text, overflowY: 'auto' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: 'calc(var(--sat, 0px) + 10px) 14px 10px', background: S.surface, borderBottom: `1px solid ${S.border}` }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: 'calc(var(--sat, 0px) + 8px) 14px 8px', background: S.surface }}>
           <button onClick={close} aria-label={tr('Atrás')} style={{ background: 'none', border: 'none', color: S.text, cursor: 'pointer', padding: 2 }}><Icon name="back" size={24} /></button>
-          <DirectoBrand color={S.text} />
           <div style={{ flex: 1 }} />
           <button onClick={share} aria-label={tr('Compartir')} style={{ background: 'none', border: 'none', color: S.text, cursor: 'pointer' }}><Icon name="share" size={22} /></button>
         </div>
@@ -395,8 +405,16 @@ function DirectoLive() {
           {stageGrid}
           <span style={{ position: 'absolute', left: 10, top: 10, background: RED, fontSize: 11, fontWeight: 900, padding: '4px 9px', borderRadius: 6, zIndex: 3 }}>{tr('EN VIVO')}</span>
           <span style={{ position: 'absolute', right: 10, top: 10, background: 'rgba(0,0,0,0.55)', fontSize: 12, fontWeight: 700, padding: '4px 10px', borderRadius: 8, display: 'flex', alignItems: 'center', gap: 4, zIndex: 3 }}><EyeIcon /> {viewers}</span>
-          <span style={{ position: 'absolute', left: 10, bottom: 10, background: 'rgba(0,0,0,0.55)', fontSize: 12, fontWeight: 700, padding: '3px 8px', borderRadius: 6, fontFamily: 'monospace', zIndex: 3 }}>{fmtElapsed(now - (startedAt || now))}</span>
-          <button onClick={() => setFull(true)} aria-label={tr('Pantalla completa')} style={{ ...iconBtn(38), position: 'absolute', right: 10, bottom: 10, zIndex: 3 }}><FullIcon /></button>
+          <button onClick={togglePause} aria-label={paused ? tr('Reproducir') : tr('Pausa')} style={{ ...iconBtn(58), position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%, -50%)', zIndex: 3, background: 'rgba(0,0,0,0.35)' }}>
+            {paused ? <svg width="24" height="24" viewBox="0 0 24 24" fill="white"><path d="M7 4l13 8-13 8z"/></svg>
+              : <svg width="24" height="24" viewBox="0 0 24 24" fill="white"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>}
+          </button>
+          <div style={{ position: 'absolute', left: 10, right: 10, bottom: 8, display: 'flex', alignItems: 'center', gap: 10, zIndex: 3, fontSize: 12, fontWeight: 600 }}>
+            <span style={{ fontVariantNumeric: 'tabular-nums', textShadow: '0 1px 3px rgba(0,0,0,0.8)' }}>{clock(now - (startedAt || now))}</span>
+            <span style={{ flex: 1, height: 3, borderRadius: 3, background: RED }} />
+            <span style={{ display: 'flex', alignItems: 'center', gap: 5, textShadow: '0 1px 3px rgba(0,0,0,0.8)' }}><span style={{ width: 8, height: 8, borderRadius: '50%', background: RED }} />{tr('En vivo')}</span>
+            <button onClick={() => setFull(true)} aria-label={tr('Pantalla completa')} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, display: 'flex' }}><FullIcon /></button>
+          </div>
           {awayNote}
           {tapForSound}
           {heartsLayer}
@@ -409,29 +427,19 @@ function DirectoLive() {
           </div>
           {canFollow && <button onClick={follow} style={{ background: RED, color: 'white', border: 'none', borderRadius: 999, padding: '9px 18px', fontWeight: 800, fontSize: 14, cursor: 'pointer', boxShadow: '0 6px 16px rgba(240,23,75,0.35)' }}>{tr('Seguir')}</button>}
         </div>
-        <div style={{ display: 'flex', gap: 8, padding: '0 14px 4px', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 8, padding: '0 14px 4px', alignItems: 'center' }}>
           <button onClick={like} style={chipBtn}><span style={{ color: RED }}>❤</span> {social.compact(likes)}</button>
           <button onClick={() => setFull(true)} style={chipBtn}><Icon name="comment" size={16} /> {chat.length}</button>
           <button onClick={share} style={chipBtn}><Icon name="share" size={16} /> {tr('Compartir')}</button>
-          {!onStage && !approved && <button onClick={requested ? undefined : requestJoin} style={chipBtn}>🙋 {requested ? tr('Enviada') : tr('Unirse')}</button>}
+          <span style={{ flex: 1 }} />
+          <button onClick={() => { setFull(true); setMenuOpen(true); }} aria-label={tr('Más opciones')} style={{ ...chipBtn, padding: '8px 10px' }}><Icon name="dots" size={16} stroke={3} /></button>
           {approved && !onStage && <button onClick={() => { setFull(true); goOnStage(); }} style={{ ...chipBtn, background: '#22c55e', color: 'white', border: 'none' }}>{tr('Subir al directo')}</button>}
         </div>
         <p style={{ margin: '18px 14px 8px', fontSize: 18, fontWeight: 800 }}>{tr('Más directos')}</p>
         {!others.length && <p style={{ margin: '0 14px', color: S.muted, fontSize: 14 }}>{tr('Ahora mismo no hay más directos')}</p>}
         {others.map(o => (
-          <button key={o.id} onClick={() => navigate(`/directo/${encodeURIComponent(o.id)}/live`, { replace: true })}
-                  style={{ display: 'flex', gap: 12, alignItems: 'center', width: '100%', padding: '8px 14px', background: 'none', border: 'none', color: S.text, cursor: 'pointer', textAlign: 'left' }}>
-            <span style={{ position: 'relative', width: 128, flexShrink: 0, aspectRatio: '16 / 10', borderRadius: 10, overflow: 'hidden', background: gradientFor(o.creatorName),
-                           display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white', fontWeight: 900, fontSize: 30 }}>
-              {(o.creatorName || '?')[0].toUpperCase()}
-              <span style={{ position: 'absolute', right: 6, top: 6, background: RED, fontSize: 10, fontWeight: 900, padding: '3px 6px', borderRadius: 5 }}>{tr('EN VIVO')}</span>
-              {o.locked && <span style={{ position: 'absolute', left: 6, bottom: 6, background: 'rgba(0,0,0,0.6)', fontSize: 11, fontWeight: 800, padding: '2px 6px', borderRadius: 5 }}>🔒 {formatMoney(o.price)}</span>}
-            </span>
-            <span style={{ flex: 1, minWidth: 0 }}>
-              <span style={{ display: 'block', fontWeight: 800 }}>{o.creatorName}</span>
-              <span style={{ display: 'block', fontSize: 13, color: S.sub, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{o.title}</span>
-            </span>
-          </button>
+          <ListRow key={o.id} S={S} live onClick={() => navigate(`/directo/${encodeURIComponent(o.id)}/live`, { replace: true })} badge={tr('EN VIVO')}
+                   viewers={o.viewers} thumb={o.creatorAvatar} name={o.creatorName} sub={o.title} locked={o.locked} price={o.price} />
         ))}
         <div style={{ height: 'calc(24px + env(safe-area-inset-bottom, 0px))' }} />
         {toastEl}
@@ -440,148 +448,157 @@ function DirectoLive() {
     );
   }
 
-  // ── Pantalla completa ──
-  return (
-    <div style={{ position: 'fixed', inset: 0, background: '#000', zIndex: 50, overflow: 'hidden', color: 'white' }}>
+  // ── Pantalla completa (quien emite y quien mira; aspecto de la referencia 2026-12-02) ──
+  const multi = stage.length > 1;
+  const top = 'max(env(safe-area-inset-top, 12px), 12px)';
+  const elapsed = fmtElapsed(now - (startedAt || now));
+  const hostAvatar = isHost ? user?.avatar : (creatorCh?.avatar || directo?.creatorAvatar);
+  const hostLabel = isHost ? (user?.name || tr('Tú')) : hostName;
+  const menuRow = (key, icon, label, onPress, color) => (
+    <button key={key} onClick={() => { setMenuOpen(false); onPress(); }} style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 14, padding: '14px 4px', background: 'none', border: 'none',
+             borderBottom: '1px solid rgba(255,255,255,0.08)', color: color || 'white', fontSize: 15, fontWeight: 600, cursor: 'pointer', textAlign: 'left' }}>
+      <span style={{ width: 26, display: 'flex', justifyContent: 'center' }}>{icon}</span>{label}
+    </button>
+  );
+  const svg = (d, fill = 'none') => <svg width="22" height="22" viewBox="0 0 24 24" fill={fill} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>;
 
-      {stageGrid}
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: multi ? '#0B1020' : '#000', zIndex: 50, overflow: 'hidden', color: 'white' }}>
+
+      {/* Escenario: solo quien emite → toda la pantalla · con invitados → cuadrícula 2×2 arriba */}
+      {multi ? (
+        <div style={{ position: 'absolute', top: `calc(${top} + 56px)`, left: 8, right: 8, height: '50%', display: 'grid', gap: 6,
+                      gridTemplateColumns: '1fr 1fr', gridTemplateRows: stage.length > 2 ? '1fr 1fr' : '1fr' }}>
+          {stage.map(p => (
+            <StageTile key={p.id} {...p} showName rounded
+              onRemove={isHost && p.id !== hostId ? () => removeGuest({ userId: p.id }) : null}
+              onAutoplayBlocked={() => setNeedsTap(true)} />
+          ))}
+        </div>
+      ) : stageGrid}
 
       {/* Degradados para legibilidad */}
-      <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 140, background: 'linear-gradient(rgba(0,0,0,0.55), transparent)', pointerEvents: 'none' }} />
-      <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: '45%', background: 'linear-gradient(transparent, rgba(0,0,0,0.7))', pointerEvents: 'none' }} />
+      <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 130, background: 'linear-gradient(rgba(0,0,0,0.55), transparent)', pointerEvents: 'none' }} />
+      <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: '48%', background: 'linear-gradient(transparent, rgba(0,0,0,0.75))', pointerEvents: 'none' }} />
 
-      {/* ── Cabecera: con invitados, el logo de OldFace Directo; si no, quién emite ── */}
-      <div style={{ position: 'absolute', top: 'max(env(safe-area-inset-top, 12px), 12px)', left: 12, right: 12, display: 'flex', alignItems: 'center', gap: 8, zIndex: 5 }}>
-        {stage.length > 1 ? <DirectoBrand color="white" /> : (
-        <div onClick={openHostChannel} style={{ display: 'flex', alignItems: 'center', gap: 8, background: 'rgba(0,0,0,0.35)', borderRadius: 30, padding: '4px 12px 4px 4px', minWidth: 0, cursor: openHostChannel ? 'pointer' : 'default' }}>
-          <div style={{ width: 34, height: 34, borderRadius: '50%', overflow: 'hidden', background: RED, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 900, flexShrink: 0, border: '2px solid ' + RED }}>
-            {directo?.creatorAvatar
-              ? <img src={directo.creatorAvatar} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-              : (directo?.creatorName || '?')[0]?.toUpperCase()}
+      {/* ── Cabecera: quién emite y sus espectadores (con invitados, solo EN VIVO · 👁 · tiempo) ── */}
+      <div style={{ position: 'absolute', top, left: 12, right: 12, display: 'flex', alignItems: 'center', gap: 8, zIndex: 5 }}>
+        {!multi && (
+          <div onClick={openHostChannel} style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0, flex: 1, cursor: openHostChannel ? 'pointer' : 'default' }}>
+            <ChannelAvatar author={{ name: hostLabel, avatar: hostAvatar }} size={42} ring ringBg="#000" />
+            <div style={{ minWidth: 0, textShadow: '0 1px 4px rgba(0,0,0,0.6)' }}>
+              <p style={{ margin: 0, fontSize: 16, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
+                <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{hostLabel}</span>
+                {creatorCh?.verified && <Verified size={16} />}
+              </p>
+              <p style={{ margin: 0, fontSize: 12.5, opacity: 0.85, whiteSpace: 'nowrap' }}>{tr('{n} espectadores', { n: social.compact(viewers) })}</p>
+            </div>
           </div>
-          <div style={{ minWidth: 0 }}>
-            <p style={{ margin: 0, fontSize: 13, fontWeight: 800, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 140 }}>
-              {isHost ? tr('Tu directo') : directo?.creatorName || tr('Directo')}
-            </p>
-            <p style={{ margin: 0, fontSize: 10, opacity: 0.8, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 140 }}>{directo?.title}</p>
-          </div>
-        </div>
         )}
-        {canFollow && stage.length <= 1 && (
-          <button onClick={follow} style={{ background: RED, color: 'white', border: 'none', borderRadius: 999, padding: '6px 12px', fontWeight: 800, fontSize: 12, cursor: 'pointer', flexShrink: 0 }}>{tr('Seguir')}</button>
+        {canFollow && !multi && (
+          <button onClick={follow} style={{ background: RED, color: 'white', border: 'none', borderRadius: 999, padding: '6px 12px', fontWeight: 700, fontSize: 12, cursor: 'pointer', flexShrink: 0 }}>{tr('Seguir')}</button>
         )}
-        <span style={{ background: RED, fontSize: 11, fontWeight: 900, padding: '4px 9px', borderRadius: 6, letterSpacing: 0.5 }}>{tr('EN VIVO')}</span>
-        <span style={{ background: 'rgba(0,0,0,0.4)', fontSize: 11, fontWeight: 700, padding: '4px 8px', borderRadius: 6, fontFamily: 'monospace' }}>{fmtElapsed(now - (startedAt || now))}</span>
-        <div style={{ flex: 1 }} />
-        <span style={{ background: 'rgba(0,0,0,0.4)', fontSize: 12, fontWeight: 700, padding: '4px 10px', borderRadius: 20, display: 'flex', alignItems: 'center', gap: 4 }}>
-          <EyeIcon /> {viewers}
-        </span>
-        <button onClick={close} aria-label={tr('Cerrar')} style={iconBtn(36)}>✕</button>
+        <span style={headPill(RED)}>{tr('EN VIVO')}</span>
+        {multi && <span style={{ ...headPill('rgba(0,0,0,0.45)'), display: 'flex', alignItems: 'center', gap: 5 }}><EyeIcon /> {social.compact(viewers)}</span>}
+        <span style={headPill('rgba(0,0,0,0.45)')}>{elapsed}</span>
+        {multi && <div style={{ flex: 1 }} />}
+        <button onClick={close} aria-label={tr('Cerrar')} style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer', padding: 2, display: 'flex', flexShrink: 0 }}>
+          {svg('M18 6L6 18M6 6l12 12')}
+        </button>
       </div>
 
       {awayNote}
       {tapForSound}
       {heartsLayer}
 
-      {/* ── Arriba a la derecha: micro, girar y cámara (quien emite) · salir de pantalla completa (espectador) ── */}
-      <div style={{ position: 'absolute', right: 12, top: 'calc(max(env(safe-area-inset-top, 12px), 12px) + 52px)', display: 'flex', flexDirection: 'column', gap: 12, zIndex: 7 }}>
-        {(isHost || onStage) && (
-          <>
-            <TopBtn label={micOn ? tr('Micro') : tr('Sin micro')} active={!micOn} onPress={toggleMic}>
-              {micOn
-                ? <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8"/></svg>
-                : <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round"><line x1="1" y1="1" x2="23" y2="23"/><path d="M9 9v3a3 3 0 005.12 2.12M15 9.34V4a3 3 0 00-5.94-.6M17 16.95A7 7 0 015 12v-2m14 0v2a7 7 0 01-.11 1.23M12 19v4M8 23h8"/></svg>}
-            </TopBtn>
-            <TopBtn label={tr('Girar')} onPress={flipCam}>
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 7h-3l-2-3H9L7 7H4a2 2 0 00-2 2v9a2 2 0 002 2h16a2 2 0 002-2V9a2 2 0 00-2-2z"/><path d="M9 13a3 3 0 015-2.2M15 13a3 3 0 01-5 2.2"/></svg>
-            </TopBtn>
-            <TopBtn label={camOn ? tr('Cámara') : tr('Sin cámara')} active={!camOn} onPress={toggleCam}>
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/>{!camOn && <line x1="1" y1="1" x2="23" y2="23"/>}</svg>
-            </TopBtn>
-          </>
-        )}
-        {!isHost && (
-          <TopBtn label={tr('Salir de pantalla completa')} onPress={() => setFull(false)}><FullIcon exit /></TopBtn>
-        )}
-      </div>
-
-      {/* ── Comentarios del directo (foto, nombre y texto) ── */}
+      {/* ── Comentarios: foto y burbuja con el nombre en color ── */}
       <div style={{
-        position: 'absolute', left: 12, right: 84, bottom: 'calc(env(safe-area-inset-bottom, 0px) + 74px)',
-        maxHeight: '36vh', overflowY: 'auto', zIndex: 5, scrollbarWidth: 'none',
-        WebkitMaskImage: 'linear-gradient(transparent, black 18%)', maskImage: 'linear-gradient(transparent, black 18%)',
+        position: 'absolute', left: 10, right: 70, bottom: `calc(env(safe-area-inset-bottom, 0px) + ${emojiOpen ? 128 : 76}px)`,
+        maxHeight: multi ? '26vh' : '36vh', overflowY: 'auto', zIndex: 5, scrollbarWidth: 'none',
+        WebkitMaskImage: 'linear-gradient(transparent, black 16%)', maskImage: 'linear-gradient(transparent, black 16%)',
       }}>
         {chat.map(m => (
-          <div key={m.id} style={{ display: 'flex', alignItems: 'flex-start', gap: 9, margin: '0 0 9px', textShadow: '0 1px 3px rgba(0,0,0,0.8)' }}>
+          <div key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '0 0 8px' }}>
             <span style={{ width: 34, height: 34, borderRadius: '50%', flexShrink: 0, background: gradientFor(m.name), display: 'flex', alignItems: 'center', justifyContent: 'center',
-                           fontWeight: 900, fontSize: 14, border: '2px solid rgba(255,255,255,0.85)', textShadow: 'none' }}>{(m.name || '?')[0].toUpperCase()}</span>
-            <span style={{ minWidth: 0, lineHeight: 1.3 }}>
-              <span style={{ display: 'block', fontWeight: 800, fontSize: 13.5, color: m.userId === hostId ? '#fca5a5' : 'white' }}>
-                {m.userId === user?.id ? tr('Tú') : m.name}
-              </span>
-              <span style={{ fontSize: 14 }}>{m.text}</span>
+                           fontWeight: 800, fontSize: 14, border: '2px solid rgba(255,255,255,0.85)' }}>{(m.name || '?')[0].toUpperCase()}</span>
+            <span style={{ minWidth: 0, background: 'rgba(0,0,0,0.45)', borderRadius: 18, padding: '6px 12px', fontSize: 14, lineHeight: 1.35, wordBreak: 'break-word' }}>
+              <span style={{ fontWeight: 600, color: m.userId === hostId ? '#FF8FB1' : nameColor(m.name), marginRight: 8 }}>{m.userId === user?.id ? tr('Tú') : m.name}</span>
+              {m.text}
             </span>
           </div>
         ))}
         <div ref={chatEndRef} />
       </div>
 
-      {/* ── Columna de acciones (derecha, abajo) ── */}
-      <div style={{ position: 'absolute', right: 10, bottom: 'calc(env(safe-area-inset-bottom, 0px) + 80px)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14, zIndex: 7 }}>
-        {isHost && (
-          <SideBtn label={tr('Solicitudes')} badge={requests.length} onPress={() => setShowRequests(true)}>
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg>
-          </SideBtn>
-        )}
-        {!isHost && !onStage && !approved && (
-          <SideBtn label={requested ? tr('Enviada') : tr('Unirse')} onPress={requested ? undefined : requestJoin} active={requested}>
-            <span style={{ fontSize: 22 }}>🙋</span>
-          </SideBtn>
-        )}
-        <SideBtn label={tr('Compartir')} onPress={share}>
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>
-        </SideBtn>
-      </div>
+      {/* ── Emojis rápidos ── */}
+      {emojiOpen && (
+        <div style={{ position: 'absolute', left: 12, right: 12, bottom: 'calc(env(safe-area-inset-bottom, 0px) + 72px)', zIndex: 8, display: 'flex', gap: 4, overflowX: 'auto',
+                      background: 'rgba(0,0,0,0.55)', borderRadius: 16, padding: '6px 8px', scrollbarWidth: 'none' }}>
+          {LIVE_EMOJIS.map(e => <button key={e} type="button" onClick={() => setText(t => (t + e).slice(0, 200))} style={{ background: 'none', border: 'none', fontSize: 24, cursor: 'pointer', padding: 2 }}>{e}</button>)}
+        </div>
+      )}
 
-      {/* ── Barra inferior: comentar + acción principal + me gusta ── */}
+      {/* ── Barra inferior: escribir un comentario · ••• · me gusta ── */}
       <form onSubmit={sendChat} style={{
         position: 'absolute', left: 12, right: 12, bottom: 'calc(env(safe-area-inset-bottom, 0px) + 14px)',
-        display: 'flex', gap: 8, alignItems: 'center', zIndex: 7,
+        display: 'flex', gap: 10, alignItems: 'center', zIndex: 7,
       }}>
-        <input
-          value={text} onChange={e => setText(e.target.value)} maxLength={200}
-          placeholder={tr('Comentar…')} enterKeyHint="send"
-          style={{ flex: 1, minWidth: 0, background: 'rgba(0,0,0,0.35)', border: '1px solid rgba(255,255,255,0.35)', color: 'white', borderRadius: 24, padding: '12px 18px', fontSize: 15, outline: 'none' }}
-        />
-        {text.trim() && (
-          <button type="submit" style={{ ...iconBtn(42), background: RED }} aria-label={tr('Enviar')}>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="white"><path d="M2 21l21-9L2 3v7l15 2-15 2z"/></svg>
+        <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 8, background: 'rgba(20,28,48,0.75)', border: '1px solid rgba(255,255,255,0.28)', borderRadius: 26, padding: '0 6px 0 12px' }}>
+          <button type="button" onClick={() => setEmojiOpen(v => !v)} aria-label={tr('Emoji')} style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer', padding: 0, display: 'flex' }}>
+            {svg('M12 22a10 10 0 100-20 10 10 0 000 20zM8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01')}
           </button>
-        )}
-        {!text.trim() && isHost && (
-          <button type="button" onClick={endLive} style={{ background: RED, color: 'white', border: 'none', borderRadius: 22, padding: '11px 16px', fontWeight: 900, fontSize: 13, whiteSpace: 'nowrap' }}>{tr('Finalizar')}</button>
-        )}
-        {!text.trim() && approved && !onStage && (
-          <button type="button" onClick={goOnStage} style={{ background: '#22c55e', color: 'white', border: 'none', borderRadius: 22, padding: '11px 16px', fontWeight: 900, fontSize: 13, whiteSpace: 'nowrap' }}>{tr('Subir al directo')}</button>
-        )}
-        {!text.trim() && onStage && (
-          <button type="button" onClick={() => leaveStage(false)} style={{ background: 'rgba(255,255,255,0.2)', color: 'white', border: '1px solid rgba(255,255,255,0.35)', borderRadius: 22, padding: '11px 16px', fontWeight: 800, fontSize: 13, whiteSpace: 'nowrap' }}>{tr('Bajar')}</button>
-        )}
-        <button type="button" onClick={like} aria-label={tr('Me gusta')} style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', padding: 0, flexShrink: 0 }}>
-          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20.8 4.6a5.5 5.5 0 00-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 00-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 000-7.8z"/></svg>
-          <span style={{ fontSize: 10, fontWeight: 800, textShadow: '0 1px 3px rgba(0,0,0,0.8)' }}>{social.compact(likes)}</span>
+          <input value={text} onChange={e => setText(e.target.value)} maxLength={200} placeholder={tr('Escribe un comentario…')} enterKeyHint="send"
+                 style={{ flex: 1, minWidth: 0, background: 'none', border: 'none', color: 'white', padding: '12px 0', fontSize: 15, outline: 'none' }} />
+          {text.trim() && (
+            <button type="submit" aria-label={tr('Enviar')} style={{ ...iconBtn(36), background: RED }}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="white"><path d="M2 21l21-9L2 3v7l15 2-15 2z"/></svg>
+            </button>
+          )}
+        </div>
+        <button type="button" onClick={() => setMenuOpen(true)} aria-label={tr('Más opciones')} style={{ position: 'relative', width: 44, height: 44, borderRadius: '50%', flexShrink: 0,
+                 border: '1.5px solid rgba(255,255,255,0.6)', background: 'rgba(0,0,0,0.35)', color: 'white', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="white"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
+          {isHost && requests.length > 0 && (
+            <span style={{ position: 'absolute', top: -4, right: -4, background: RED, borderRadius: 10, minWidth: 18, height: 18, fontSize: 11, fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 5px' }}>{requests.length}</span>
+          )}
+          {!isHost && approved && !onStage && <span style={{ position: 'absolute', top: -2, right: -2, width: 12, height: 12, borderRadius: '50%', background: '#22c55e' }} />}
+        </button>
+        <button type="button" onClick={like} aria-label={tr('Me gusta')} style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer', display: 'flex', padding: 0, flexShrink: 0 }}>
+          <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M20.8 4.6a5.5 5.5 0 00-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 00-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 000-7.8z"/></svg>
         </button>
       </form>
+
+      {/* ── ••• Más opciones: micro, cámara, solicitudes, compartir, unirse, finalizar ── */}
+      {menuOpen && (
+        <div onClick={() => setMenuOpen(false)} style={{ position: 'absolute', inset: 0, zIndex: 20, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'flex-end' }}>
+          <div onClick={e => e.stopPropagation()} style={{ width: '100%', background: '#111827', borderRadius: '22px 22px 0 0', padding: '8px 16px calc(env(safe-area-inset-bottom, 0px) + 16px)', maxHeight: '70vh', overflowY: 'auto' }}>
+            {(isHost || onStage) && <>
+              {menuRow('mic', svg(micOn ? 'M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3zM19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8' : 'M1 1l22 22M9 9v3a3 3 0 005.1 2.1M15 9.3V4a3 3 0 00-5.9-.6M17 17a7 7 0 01-12-5v-2M19 10v2a7 7 0 01-.1 1.2M12 19v4M8 23h8'),
+                micOn ? tr('Silenciar micrófono') : tr('Activar micrófono'), toggleMic)}
+              {menuRow('cam', svg('M23 7l-7 5 7 5zM1 5h15v14H1z'), camOn ? tr('Apagar cámara') : tr('Encender cámara'), toggleCam)}
+              {menuRow('flip', svg('M20 7h-3l-2-3H9L7 7H4a2 2 0 00-2 2v9a2 2 0 002 2h16a2 2 0 002-2V9a2 2 0 00-2-2zM9 13a3 3 0 015-2.2M15 13a3 3 0 01-5 2.2'), tr('Girar cámara'), flipCam)}
+            </>}
+            {isHost && menuRow('req', svg('M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2M9 11a4 4 0 100-8 4 4 0 000 8zM19 8v6M22 11h-6'),
+              requests.length ? tr('Solicitudes para unirse ({n})', { n: requests.length }) : tr('Solicitudes para unirse'), () => setShowRequests(true))}
+            {!isHost && !onStage && !approved && menuRow('join', <span style={{ fontSize: 20 }}>🙋</span>, requested ? tr('Solicitud enviada') : tr('Pedir unirse al directo'), requested ? () => {} : requestJoin)}
+            {!isHost && approved && !onStage && menuRow('stage', <span style={{ fontSize: 20 }}>🎤</span>, tr('Subir al directo'), goOnStage, '#4ade80')}
+            {onStage && menuRow('down', svg('M12 5v14M19 12l-7 7-7-7'), tr('Bajar del directo'), () => leaveStage(false))}
+            {menuRow('share', svg('M18 8a3 3 0 100-6 3 3 0 000 6zM6 15a3 3 0 100-6 3 3 0 000 6zM18 22a3 3 0 100-6 3 3 0 000 6zM8.6 13.5l6.8 4M15.4 6.5l-6.8 4'), tr('Compartir'), share)}
+            {!isHost && menuRow('list', svg('M8 3v3a2 2 0 01-2 2H3M21 8h-3a2 2 0 01-2-2V3M3 16h3a2 2 0 012 2v3M16 21v-3a2 2 0 012-2h3'), tr('Salir de pantalla completa'), () => setFull(false))}
+            {isHost && menuRow('end', svg('M18 6L6 18M6 6l12 12'), tr('Finalizar directo'), endLive, '#F87171')}
+          </div>
+        </div>
+      )}
 
       {/* ── Solicitudes (anfitrión) ── */}
       {showRequests && (
         <div onClick={() => setShowRequests(false)} style={{ position: 'absolute', inset: 0, zIndex: 20, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'flex-end' }}>
           <div onClick={e => e.stopPropagation()} style={{ width: '100%', background: '#111827', borderRadius: '22px 22px 0 0', padding: '18px 16px calc(env(safe-area-inset-bottom, 0px) + 20px)', maxHeight: '60vh', overflowY: 'auto' }}>
-            <p style={{ margin: '0 0 12px', fontSize: 16, fontWeight: 900 }}>{tr('Solicitudes para unirse')}</p>
-            {requests.length === 0 && <p style={{ opacity: 0.6, fontSize: 13 }}>{tr('Nadie ha pedido unirse todavía. Los espectadores pueden pulsar 🙋.')}</p>}
+            <p style={{ margin: '0 0 12px', fontSize: 16, fontWeight: 800 }}>{tr('Solicitudes para unirse')}</p>
+            {requests.length === 0 && <p style={{ opacity: 0.6, fontSize: 13 }}>{tr('Nadie ha pedido unirse todavía. Los espectadores lo piden desde •••.')}</p>}
             {requests.map(r => (
               <div key={r.userId} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 0', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
-                <div style={{ width: 38, height: 38, borderRadius: '50%', background: '#3D5A80', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 900 }}>{r.name?.[0]?.toUpperCase()}</div>
+                <div style={{ width: 38, height: 38, borderRadius: '50%', background: gradientFor(r.name), display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800 }}>{r.name?.[0]?.toUpperCase()}</div>
                 <p style={{ flex: 1, margin: 0, fontWeight: 700 }}>{r.name}</p>
                 <button onClick={() => reject(r)} style={pill('rgba(255,255,255,0.12)')}>{tr('Rechazar')}</button>
                 <button onClick={() => approve(r)} style={pill('#22c55e')}>{tr('Aceptar')}</button>
@@ -608,6 +625,12 @@ function DirectoLive() {
   );
 }
 
+const LIVE_EMOJIS = ['❤️', '😍', '🔥', '👏', '😂', '🙌', '😮', '🎉', '💯', '😎', '🥰', '👍'];
+// Color del nombre en los comentarios (siempre el mismo para cada nombre)
+const NAME_COLORS = ['#FF4F8B', '#4FB3FF', '#C77DFF', '#FFA24F', '#2DD4BF', '#FACC15', '#60A5FA', '#F472B6'];
+const nameColor = (name = '') => NAME_COLORS[[...String(name || '?')].reduce((n, ch) => n + ch.charCodeAt(0), 0) % NAME_COLORS.length];
+const headPill = (bg) => ({ background: bg, fontSize: 13, fontWeight: 600, padding: '5px 11px', borderRadius: 9, whiteSpace: 'nowrap', flexShrink: 0 });
+
 /** Logo "OldFace · DIRECTO" (cabecera de la lista y de la pantalla completa con invitados) */
 export function DirectoBrand({ color = 'white', size = 44 }) {
   return (
@@ -626,13 +649,6 @@ export function DirectoBrand({ color = 'white', size = 44 }) {
 const GRADS = ['#F0174B,#FF7A59', '#7C3AED,#EC4899', '#0EA5E9,#6366F1', '#10B981,#0EA5E9', '#F59E0B,#EF4444'];
 export const gradientFor = (name = '') => `linear-gradient(135deg, ${GRADS[[...String(name || '?')].reduce((n, ch) => n + ch.charCodeAt(0), 0) % GRADS.length]})`;
 
-function TopBtn({ children, label, onPress, active }) {
-  return (
-    <button onClick={onPress} aria-label={label} title={label} style={{ width: 44, height: 44, borderRadius: '50%', border: 'none', cursor: 'pointer',
-             background: active ? 'rgba(255,255,255,0.4)' : 'rgba(0,0,0,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{children}</button>
-  );
-}
-
 function FullIcon({ exit = false }) {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -642,7 +658,7 @@ function FullIcon({ exit = false }) {
 }
 
 // ── Componentes ───────────────────────────────────────────────────────────────
-function StageTile({ stream, name, local, videoOff, showName, onRemove, onAutoplayBlocked }) {
+function StageTile({ stream, name, local, videoOff, showName, rounded, onRemove, onAutoplayBlocked }) {
   const ref = useRef(null);
   useEffect(() => {
     const v = ref.current;
@@ -654,7 +670,7 @@ function StageTile({ stream, name, local, videoOff, showName, onRemove, onAutopl
     });
   }, [stream]); // eslint-disable-line
   return (
-    <div style={{ position: 'relative', background: '#111827', overflow: 'hidden', minHeight: 0 }}>
+    <div style={{ position: 'relative', background: '#111827', overflow: 'hidden', minHeight: 0, borderRadius: rounded ? 14 : 0 }}>
       {stream && (
         <video ref={ref} data-live data-local={local ? '1' : undefined} autoPlay playsInline muted={!!local}
           style={{ width: '100%', height: '100%', objectFit: 'cover', transform: local ? 'scaleX(-1)' : 'none', visibility: videoOff ? 'hidden' : 'visible' }} />
@@ -668,9 +684,8 @@ function StageTile({ stream, name, local, videoOff, showName, onRemove, onAutopl
         </div>
       )}
       {showName && (
-        <span style={{ position: 'absolute', left: 10, bottom: 10, background: 'rgba(0,0,0,0.55)', padding: '5px 12px 5px 9px', borderRadius: 999, fontSize: 13.5, fontWeight: 800,
+        <span style={{ position: 'absolute', left: 10, bottom: 8, fontSize: 14.5, fontWeight: 600, textShadow: '0 1px 4px rgba(0,0,0,0.85)',
                        display: 'flex', alignItems: 'center', gap: 5 }}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.4" strokeLinecap="round"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4"/></svg>
           {name}
         </span>
       )}
@@ -678,21 +693,6 @@ function StageTile({ stream, name, local, videoOff, showName, onRemove, onAutopl
         <button onClick={onRemove} style={{ position: 'absolute', right: 10, top: 10, ...pill('rgba(239,68,68,0.85)') }}>{tr('Quitar')}</button>
       )}
     </div>
-  );
-}
-
-function SideBtn({ children, label, onPress, badge, active, big }) {
-  return (
-    <button onClick={onPress} style={{ background: 'none', border: 'none', color: 'white', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3, cursor: onPress ? 'pointer' : 'default', padding: 0, position: 'relative' }}>
-      <span style={{
-        width: big ? 50 : 44, height: big ? 50 : 44, borderRadius: '50%',
-        background: active ? 'rgba(255,255,255,0.4)' : 'rgba(0,0,0,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center',
-      }}>{children}</span>
-      <span style={{ fontSize: 11, fontWeight: 700, textShadow: '0 1px 3px rgba(0,0,0,0.8)' }}>{label}</span>
-      {badge > 0 && (
-        <span style={{ position: 'absolute', top: -4, right: -4, background: RED, borderRadius: 10, minWidth: 18, height: 18, fontSize: 11, fontWeight: 900, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 5px' }}>{badge}</span>
-      )}
-    </button>
   );
 }
 

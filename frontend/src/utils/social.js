@@ -7,9 +7,9 @@
  *   explore({ scope, category, type, page })   → scope: public | contacts ("Privado" = de mis contactos)
  *   search(q)                        → { channels, posts, authors }
  *   createPost({ text, media, category, visibility }) · updatePost(id, campos) · deletePost(id) · getPost(id)
- *   like(id, on) · save(id, on) · countView(id) · saved(page)
+ *   like(id, on) · save(id, on) · countView(id) · share(id) · saved(page)
  *   comments(id, page) · addComment(id, text) · deleteComment(id)
- *   follow(userId, bell?) · unfollow(userId) · block(userId) · unblock(userId) · report(kind, targetId, reason)
+ *   follow(userId, bell?) · unfollow(userId) · block(userId) · unblock(userId) · blocked() · report(kind, targetId, reason)
  *   notifications() · readNotifications()
  *   uploadMedia(file)                → URL de /files/ (fotos reducidas a 1600 px; vídeos tal cual, máx. 150 MB)
  *
@@ -58,6 +58,7 @@ export const deletePost = (id) => send('DELETE', `/social/posts/${enc(id)}`);
 export const like = (id, on) => send(on ? 'POST' : 'DELETE', `/social/posts/${enc(id)}/like`);
 export const save = (id, on) => send(on ? 'POST' : 'DELETE', `/social/posts/${enc(id)}/save`);
 export const saved = (page = 0) => get('/social/saved', { page });
+export const share = (id) => send('POST', `/social/posts/${enc(id)}/share`);
 export const countView = (id) => { send('POST', `/social/posts/${enc(id)}/view`).catch(() => {}); };
 export const comments = (id, page = 0) => get(`/social/posts/${enc(id)}/comments`, { page });
 export const addComment = (id, text) => send('POST', `/social/posts/${enc(id)}/comments`, { text });
@@ -66,6 +67,7 @@ export const follow = (userId, bell) => send('POST', `/social/follow/${enc(userI
 export const unfollow = (userId) => send('DELETE', `/social/follow/${enc(userId)}`);
 export const block = (userId) => send('POST', `/social/block/${enc(userId)}`);
 export const unblock = (userId) => send('DELETE', `/social/block/${enc(userId)}`);
+export const blocked = () => get('/social/blocked');
 export const report = (kind, targetId, reason) => send('POST', '/social/report', { kind, targetId, reason });
 export const notifications = () => get('/social/notifications');
 export const readNotifications = () => send('POST', '/social/notifications/read');
@@ -113,7 +115,7 @@ export function ago(ts) {
   const s = Math.max(0, (Date.now() - ts) / 1000);
   if (s < 60) return tr('ahora');
   if (s < 3600) return tr('hace {n} min', { n: Math.floor(s / 60) });
-  if (s < 86400) return tr('hace {n} h', { n: Math.floor(s / 3600) });
+  if (s < 86400) return Math.floor(s / 3600) === 1 ? tr('hace 1 hora') : tr('hace {n} horas', { n: Math.floor(s / 3600) });
   const d = Math.floor(s / 86400);
   if (d < 7) return d === 1 ? tr('hace 1 día') : tr('hace {n} días', { n: d });
   if (d < 30) return Math.floor(d / 7) === 1 ? tr('hace 1 semana') : tr('hace {n} semanas', { n: Math.floor(d / 7) });

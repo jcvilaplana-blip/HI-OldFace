@@ -118,12 +118,14 @@ export function prefetchStories(userId) {
 }
 
 // ══ Lista ════════════════════════════════════════════════════════════════════
-export default function StatusList({ user, T, isDark, compact = false, onSeeAll, query = '', row = false, accent = BRAND }) {
+/** createSignal: cada vez que cambia (> 0) se abre el creador de estados (Publicar → Historia en Social) */
+export default function StatusList({ user, T, isDark, compact = false, onSeeAll, query = '', row = false, accent = BRAND, createSignal = 0 }) {
   const cached = storyCache.get(user?.id);
   const [stories, setStories]   = useState(cached?.stories || []);
   const [authors, setAuthors]   = useState(cached?.authors || {});
   const [limits, setLimits]     = useState(cached?.limits || DEFAULT_LIMITS);
   const [creating, setCreating] = useState(false);
+  useEffect(() => { if (createSignal > 0) setCreating(true); }, [createSignal]);
   const [viewer, setViewer]     = useState(null);   // { queue: [userId], ui, idx }
 
   const fetchStories = useCallback(() => {

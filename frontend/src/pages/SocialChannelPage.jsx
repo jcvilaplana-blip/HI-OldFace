@@ -1,8 +1,10 @@
 /**
- * SocialChannelPage — canal de un usuario (/social/canal/:key, key = userId o @usuario).
- *   · Portada, foto, nombre (insignia de verificado), @usuario, descripción, Seguir y campana (o Editar canal si es el mío).
- *   · Seguidores · Vídeos · Visualizaciones (las grabaciones de directos también cuentan).
- *   · Pestañas: Vídeos (filtros Todos / Públicos / De pago y Más recientes / Más vistos) · Publicaciones · En vivo · Información.
+ * SocialChannelPage — canal de un usuario (/social/canal/:key, key = userId o @usuario). Aspecto de "Mi canal" (2026-12-02).
+ *   · Cabecera (buscar, avisos, ⋮; sin logo) · portada (Editar portada) · foto (cámara) · nombre, @usuario y descripción.
+ *   · Mío: Editar canal · Administrar canal (ganancias, directos, guardados, bloqueados) · Iniciar directo (si puede emitir).
+ *     De otro: Seguir y campana.
+ *   · Seguidores · Publicaciones · Visualizaciones (· Ganancias, solo en el mío).
+ *   · Mis contenidos: Todas · Vídeos · Fotos · Textos · Reels · Mis directos (grabaciones y directos), cuadrícula de 3 con ⋮.
  * Solo se ve lo que el servidor deja ver (públicos y, si soy su contacto, lo de "Solo mis contactos").
  */
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
@@ -10,14 +12,16 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
 import { useBackClose } from '../utils/backHandler';
 import * as api from '../utils/social';
-import { listDirectos, listRecordings } from '../utils/directos';
-import { RecordingFeed } from '../components/LiveRecordings';
-import { PaySheet } from '../components/LivePay';
+import { listDirectos, listRecordings, getPermissions, getEarnings, formatMoney, formatDuration } from '../utils/directos';
+import { RecordingEditSheet } from '../components/LiveRecordings';
+import { RecordingPlayer } from '../components/SocialPlayer.jsx';
+import { PaySheet, EarningsSheet } from '../components/LivePay';
 import {
   useSocialTheme, useToast, Toast, Icon, ChannelAvatar, Verified, BottomBar, PostCard, PostMenu, MediaViewer, ReelsViewer, CommentsSheet,
-  ComposerSheet, VideoTile, PostDetail, Sheet, Confirm, PrimaryBtn, postTitle, shareText, chip, SHARE_BASE, RED,
+  PostDetail, Sheet, Confirm, PrimaryBtn, postTitle, shareText, chip, SHARE_BASE, RED,
 } from '../components/SocialUI.jsx';
-import { tr, LOCALE } from '../i18n';
+import { PublishScreen } from '../components/SocialComposer.jsx';
+import { tr } from '../i18n';
 
 export default function SocialChannelPage() {
   const S = useSocialTheme();
@@ -28,26 +32,32 @@ export default function SocialChannelPage() {
 
   const [ch, setCh] = useState(null);
   const [missing, setMissing] = useState(false);
-  const [tab, setTab] = useState('videos');           // videos | posts | live | info
-  const [filter, setFilter] = useState('all');        // all | public | paid
-  const [sort, setSort] = useState('recent');         // recent | popular
+  const [filter, setFilter] = useState('all');        // all | video | photo | text | reel | live
   const [posts, setPosts] = useState(null);           // todas las publicaciones que puedo ver
   const [authors, setAuthors] = useState({});
   const [recs, setRecs] = useState([]);
   const [lives, setLives] = useState([]);
+  const [canLive, setCanLive] = useState(false);      // ¿mi cuenta puede emitir directos?
+  const [earned, setEarned] = useState(null);         // ganancias de mis directos de pago
 
   const [menuOpen, setMenuOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [composer, setComposer] = useState(false);
   const [savedOpen, setSavedOpen] = useState(false);
+  const [blockedOpen, setBlockedOpen] = useState(false);
+  const [earningsOpen, setEarningsOpen] = useState(false);
   const [listOf, setListOf] = useState(null);         // 'followers' | 'following'
   const [postMenu, setPostMenu] = useState(null);
+  const [recEdit, setRecEdit] = useState(null);
   const [commentsFor, setCommentsFor] = useState(null);
   const [media, setMedia] = useState(null);
   const [reels, setReels] = useState(null);
   const [recFeed, setRecFeed] = useState(null);
   const [detail, setDetail] = useState(null);
   const [paying, setPaying] = useState(null);
+  const [uploading, setUploading] = useState('');
+  const avatarInput = useRef(null), coverInput = useRef(null);
 
   const loadChannel = useCallback(async () => {
     try {
@@ -68,10 +78,14 @@ export default function SocialChannelPage() {
     setPosts(all); setAuthors(auth);
     listRecordings(c.userId).then(d => setRecs(d.recordings || [])).catch(() => setRecs([]));
     listDirectos().then(l => setLives(l.filter(d => d.creatorId === c.userId && d.status !== 'ended'))).catch(() => setLives([]));
+    if (c.isMe) {
+      getPermissions().then(p => setCanLive(!!p.canBroadcast)).catch(() => setCanLive(false));
+      getEarnings().then(e => setEarned(e.earned || 0)).catch(() => setEarned(0));
+    }
   }, []);
 
   useEffect(() => {
-    setCh(null); setPosts(null);
+    setCh(null); setPosts(null); setFilter('all');
     loadChannel().then(loadContent);
   }, [loadChannel, loadContent]);
 
@@ -92,20 +106,36 @@ export default function SocialChannelPage() {
     finally { setBusy(false); }
   };
 
-  // ── Vídeos: publicaciones de vídeo + grabaciones de directos ──
-  const videos = useMemo(() => {
-    const vp = (posts || []).filter(p => p.media?.[0]?.type === 'video').map(p => ({
-      kind: 'post', id: p.id, at: p.createdAt, views: p.views || 0, public: p.visibility === 'public', paid: false, post: p }));
-    const vr = recs.map(r => ({ kind: 'rec', id: r.id, at: r.createdAt, views: r.views || 0, public: r.visibility === 'public', paid: r.price > 0, rec: r }));
-    return [...vp, ...vr]
-      .filter(v => (filter === 'public' ? v.public : filter === 'paid' ? v.paid : true))
-      .sort((a, b) => (sort === 'popular' ? b.views - a.views : b.at - a.at));
-  }, [posts, recs, filter, sort]);
-  const openVideo = (v) => {
-    if (v.kind === 'rec') { const list = videos.filter(x => x.kind === 'rec').map(x => x.rec); setRecFeed({ list, index: list.indexOf(v.rec) }); return; }
-    const list = videos.filter(x => x.kind === 'post').map(x => x.post);
-    setReels({ posts: list, index: list.indexOf(v.post) });
+  // ── Foto y portada del canal (las cambio desde aquí mismo) ──
+  const changeImage = async (file, field) => {
+    if (!file) return;
+    setUploading(tr('Subiendo…'));
+    try { const url = await api.uploadMedia(file); const c = await api.saveMe({ [field]: url }); setCh(x => ({ ...x, ...c })); toast(tr('Guardado')); }
+    catch (e) { toast(e.message); }
+    finally { setUploading(''); }
   };
+
+  // ── Mis contenidos: publicaciones (vídeo, foto, texto, reel), grabaciones y directos ──
+  const items = useMemo(() => {
+    const ps = (posts || []).map(p => {
+      const m = p.media?.[0];
+      return { kind: !m ? 'text' : m.type === 'video' ? (p.reel ? 'reel' : 'video') : 'photo', id: p.id, at: p.createdAt, post: p };
+    });
+    const rs = recs.map(r => ({ kind: 'rec', id: r.id, at: r.createdAt, rec: r }));
+    const ls = lives.map(d => ({ kind: 'live', id: d.id, at: d.createdAt || 0, live: d }));
+    return [...ls, ...[...ps, ...rs].sort((a, b) => b.at - a.at)];
+  }, [posts, recs, lives]);
+  const shown = items.filter(x => (filter === 'all' ? true : filter === 'live' ? x.kind === 'rec' || x.kind === 'live' : x.kind === filter));
+  const openItem = (x) => {
+    if (x.kind === 'video' || x.kind === 'reel') {
+      const list = items.filter(y => y.kind === x.kind).map(y => y.post);
+      setReels({ posts: list, index: list.indexOf(x.post) });
+    } else if (x.kind === 'photo' || x.kind === 'text') setDetail({ post: x.post, authors: { ...authors, [ch.userId]: authors[ch.userId] || ch } });
+    else if (x.kind === 'rec') { const list = items.filter(y => y.kind === 'rec').map(y => y.rec); setRecFeed({ list, index: list.indexOf(x.rec) }); }
+    else if (x.live.status === 'live') (x.live.locked ? setPaying(x.live) : navigate(`/directo/${x.live.id}/live`));
+    else if (isMe) navigate('/directo');
+  };
+  const itemMore = (x) => (x.post ? () => setPostMenu(x.post) : x.kind === 'rec' && isMe ? () => setRecEdit(x.rec) : x.kind === 'live' && isMe ? () => navigate('/directo') : null);
 
   const replacePost = (p) => setPosts(l => (l || []).map(x => (x.id === p.id ? { ...x, ...p } : x)));
   const cardProps = {
@@ -123,54 +153,105 @@ export default function SocialChannelPage() {
     );
   }
 
+  const FILTERS = [['all', 'grid', tr('Todas')], ['video', 'playCircle', tr('Vídeos')], ['photo', 'image', tr('Fotos')],
+                   ['text', 'file', tr('Textos')], ['reel', 'reels', tr('Reels')], ['live', 'live', isMe ? tr('Mis directos') : tr('Directos')]];
+  const smallBtn = (on) => ({ display: 'flex', alignItems: 'center', gap: 4, padding: '5px 8px', borderRadius: 999, fontSize: 11.5, flexShrink: 0, cursor: 'pointer', whiteSpace: 'nowrap',
+                              border: on ? 'none' : `1.5px solid ${S.isDark ? 'rgba(255,255,255,0.4)' : '#C9CFDA'}`, background: on ? S.red : 'transparent', color: on ? '#fff' : S.text,
+                              boxShadow: on ? '0 4px 12px rgba(240,23,75,0.35)' : 'none' });
+
   return (
-    <div style={{ height: '100dvh', overflowY: 'auto', WebkitOverflowScrolling: 'touch', background: S.bg, color: S.text, paddingBottom: 'calc(84px + env(safe-area-inset-bottom, 0px))' }}>
-      {/* Portada */}
-      <div style={{ position: 'relative', height: 'calc(170px + var(--sat, 0px))', background: ch?.cover ? `url("${ch.cover}") center/cover` : `linear-gradient(135deg, ${RED}, #7C3AED)` }}>
-        <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(rgba(0,0,0,0.35), transparent 45%)' }} />
-        <button onClick={back} aria-label={tr('Atrás')} style={coverBtn({ left: 12 })}><Icon name="back" size={22} color="#fff" /></button>
-        <button onClick={() => setMenuOpen(true)} aria-label={tr('Opciones')} style={coverBtn({ right: 12 })}><Icon name="dots" size={22} color="#fff" stroke={3} /></button>
+    <div style={{ height: '100dvh', overflowY: 'auto', WebkitOverflowScrolling: 'touch', background: S.surface, color: S.text, paddingBottom: 'calc(92px + env(safe-area-inset-bottom, 0px))' }}>
+      {/* Cabecera: atrás (canal de otro), buscar, avisos y opciones */}
+      <div style={{ position: 'sticky', top: 0, zIndex: 20, background: S.surface, paddingTop: 'var(--sat, 0px)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px 8px' }}>
+          {!isMe && <button onClick={back} aria-label={tr('Atrás')} style={{ background: 'none', border: 'none', color: S.text, cursor: 'pointer', padding: 0, display: 'flex' }}><Icon name="back" size={24} /></button>}
+          <span style={{ flex: 1 }} />
+          <button onClick={() => navigate('/social', { state: { search: true } })} aria-label={tr('Buscar')} style={headBtn(S)}><Icon name="search" size={19} /></button>
+          <button onClick={() => navigate('/social', { state: { notes: true } })} aria-label={tr('Avisos')} style={{ ...headBtn(S), position: 'relative' }}>
+            <Icon name="bell" size={19} />
+            {ch?.unread > 0 && <span style={{ position: 'absolute', top: 5, right: 6, width: 9, height: 9, borderRadius: 9, background: S.red, border: `2px solid ${S.surface}` }} />}
+          </button>
+          <button onClick={() => setMenuOpen(true)} aria-label={tr('Opciones')} style={headBtn(S)}><Icon name="dots" size={19} stroke={3} /></button>
+        </div>
       </div>
 
-      {/* Datos del canal */}
-      <div style={{ position: 'relative', zIndex: 1, background: S.surface, padding: '0 16px 14px', borderBottom: `1px solid ${S.border}` }}>
-        <div style={{ display: 'flex', alignItems: 'flex-end', gap: 12, marginTop: -46 }}>
-          <ChannelAvatar author={ch ? { ...ch, avatar: ch.avatar || (isMe ? user?.avatar : null) } : null} size={104} ring ringBg={S.surface} />
-          <div style={{ flex: 1 }} />
-          {ch && isMe && (
-            <button onClick={() => setEditOpen(true)} style={{ ...chip(S, false), padding: '9px 16px', display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
-              <Icon name="edit" size={16} />{tr('Editar canal')}
-            </button>
-          )}
-          {ch && !isMe && !ch.blockedByMe && (
-            <div style={{ display: 'flex', gap: 8, marginBottom: 6 }}>
-              <button onClick={() => follow()} disabled={busy} style={{ border: ch.followed ? `1px solid ${S.border}` : 'none', background: ch.followed ? S.chip : S.red,
-                       color: ch.followed ? S.text : '#fff', borderRadius: 999, padding: '10px 22px', fontWeight: 800, fontSize: 14.5, cursor: 'pointer',
-                       boxShadow: ch.followed ? 'none' : '0 6px 18px rgba(240,23,75,0.4)' }}>{ch.followed ? tr('Siguiendo') : tr('Seguir')}</button>
-              <button onClick={() => follow(!ch.bell)} disabled={busy} aria-label={tr('Avisos de este canal')}
-                      style={{ width: 42, height: 42, borderRadius: '50%', border: `1.5px solid ${ch.bell ? S.red : S.border}`, background: ch.bell ? S.redSoft : 'transparent',
-                               color: ch.bell ? S.red : S.text, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <Icon name="bell" size={19} fill={ch.bell ? S.red : 'none'} />
+      {/* Portada */}
+      <div style={{ position: 'relative', margin: '0 10px', height: 124, borderRadius: 14, overflow: 'hidden',
+                    background: ch?.cover ? `url("${ch.cover}") center/cover` : `linear-gradient(135deg, ${RED}, #7C3AED)` }}>
+        {isMe && (
+          <button onClick={() => coverInput.current?.click()} disabled={!!uploading} style={{ position: 'absolute', right: 8, bottom: 8, display: 'flex', alignItems: 'center', gap: 6, padding: '6px 11px',
+                   borderRadius: 999, border: 'none', background: 'rgba(0,0,0,0.55)', color: '#fff', fontSize: 12.5, cursor: 'pointer' }}>
+            <Icon name="camera" size={15} color="#fff" />{uploading || tr('Editar portada')}
+          </button>
+        )}
+      </div>
+
+      {/* Foto, nombre y botones */}
+      <div style={{ padding: '0 12px' }}>
+        <div style={{ display: 'flex', alignItems: 'flex-end', gap: 6, marginTop: -42 }}>
+          <span style={{ position: 'relative', flexShrink: 0 }}>
+            <ChannelAvatar author={ch ? { ...ch, avatar: ch.avatar || (isMe ? user?.avatar : null) } : null} size={86} ring ringBg={S.surface} />
+            {isMe && (
+              <button onClick={() => avatarInput.current?.click()} aria-label={tr('Cambiar foto del canal')} style={{ position: 'absolute', right: 0, bottom: 2, width: 30, height: 30, borderRadius: '50%',
+                       border: `2px solid ${S.surface}`, background: 'rgba(17,24,39,0.85)', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0 }}>
+                <Icon name="camera" size={15} color="#fff" />
               </button>
+            )}
+          </span>
+          {ch && (
+            <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'flex-end', gap: 5, paddingBottom: 2 }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <h1 style={{ margin: 0, fontSize: 17, fontWeight: 800, letterSpacing: -0.3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{ch.name}</h1>
+                  {ch.verified && <Verified size={17} />}
+                </div>
+                <p style={{ margin: 0, color: S.sub, fontSize: 12.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>@{ch.handle}</p>
+              </div>
+              {isMe && (
+                <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
+                  <button onClick={() => setEditOpen(true)} style={smallBtn(false)}><Icon name="edit" size={13} />{tr('Editar canal')}</button>
+                  <button onClick={() => setAdminOpen(true)} style={smallBtn(true)}><Icon name="gear" size={13} />{tr('Administrar canal')}</button>
+                </div>
+              )}
+              {!isMe && !ch.blockedByMe && (
+                <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                  <button onClick={() => follow()} disabled={busy} style={{ ...smallBtn(!ch.followed), padding: '8px 18px', fontSize: 13.5 }}>{ch.followed ? tr('Siguiendo') : tr('Seguir')}</button>
+                  <button onClick={() => follow(!ch.bell)} disabled={busy} aria-label={tr('Avisos de este canal')}
+                          style={{ width: 36, height: 36, borderRadius: '50%', border: `1.5px solid ${ch.bell ? S.red : S.border}`, background: ch.bell ? S.redSoft : 'transparent',
+                                   color: ch.bell ? S.red : S.text, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <Icon name="bell" size={17} fill={ch.bell ? S.red : 'none'} />
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
         {ch && (
           <>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8 }}>
-              <h1 style={{ margin: 0, fontSize: 24, fontWeight: 900, letterSpacing: -0.4 }}>{ch.name}</h1>
-              {ch.verified && <Verified size={20} />}
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, marginTop: 8 }}>
+              <p style={{ flex: 1, margin: 0, fontSize: 13.5, lineHeight: 1.45, whiteSpace: 'pre-wrap', color: ch.bio ? S.text : S.muted }}>
+                {ch.bio || (isMe ? tr('Añade una descripción en Editar canal') : '')}
+              </p>
+              {isMe && <button onClick={() => setEditOpen(true)} aria-label={tr('Editar canal')} style={{ background: 'none', border: 'none', color: S.text, cursor: 'pointer', padding: 0 }}><Icon name="edit" size={17} /></button>}
             </div>
-            <p style={{ margin: '2px 0 0', color: S.sub, fontSize: 14 }}>@{ch.handle}</p>
-            {ch.bio && <p style={{ margin: '8px 0 0', fontSize: 14, lineHeight: 1.45, whiteSpace: 'pre-wrap' }}>{ch.bio}</p>}
-            <div style={{ display: 'flex', marginTop: 14 }}>
-              <Stat S={S} n={ch.followers} text={tr('Seguidores')} onClick={() => setListOf('followers')} />
-              <Stat S={S} n={ch.videos} text={tr('Vídeos')} border />
-              <Stat S={S} n={ch.views} text={tr('Visualizaciones')} border />
+            <div style={{ display: 'flex', marginTop: 12 }}>
+              <Stat S={S} n={api.compact(ch.followers)} text={tr('Seguidores')} onClick={() => setListOf('followers')} />
+              <Stat S={S} n={api.compact(ch.posts)} text={tr('Publicaciones')} border onClick={() => setFilter('all')} />
+              <Stat S={S} n={api.compact(ch.views)} text={tr('Visualizaciones')} border />
+              {isMe && <Stat S={S} n={earned == null ? '…' : formatMoney(earned)} text={<>{tr('Ganancias')} <Icon name="info" size={12} /></>} border onClick={() => setEarningsOpen(true)} />}
             </div>
+            {isMe && canLive && (
+              <button onClick={() => navigate('/directo')} style={{ width: '100%', marginTop: 14, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12, padding: '13px 0',
+                       borderRadius: 16, border: 'none', background: 'linear-gradient(135deg,#FF2E7E,#E3125F)', color: '#fff', fontSize: 18, fontWeight: 600, cursor: 'pointer',
+                       boxShadow: '0 8px 22px rgba(227,18,95,0.35)' }}>
+                <Icon name="live" size={24} />{tr('Iniciar directo')}
+              </button>
+            )}
           </>
         )}
       </div>
+      <input ref={avatarInput} type="file" accept="image/*" hidden onChange={e => { changeImage(e.target.files?.[0], 'avatar'); e.target.value = ''; }} />
+      <input ref={coverInput} type="file" accept="image/*" hidden onChange={e => { changeImage(e.target.files?.[0], 'cover'); e.target.value = ''; }} />
 
       {ch?.blockedByMe && (
         <div style={{ padding: 30, textAlign: 'center' }}>
@@ -182,90 +263,48 @@ export default function SocialChannelPage() {
 
       {ch && !ch.blockedByMe && (
         <>
-          {/* Pestañas */}
-          <div style={{ padding: '12px 14px 4px' }}>
-            <div style={{ display: 'flex', background: S.isDark ? S.chip : S.redSoft, borderRadius: 999, padding: 4 }}>
-              {[['videos', tr('Vídeos')], ['posts', tr('Publicaciones')], ['live', tr('En vivo')], ['info', tr('Información')]].map(([id, text]) => (
-                <button key={id} onClick={() => setTab(id)} style={{ flex: 1, border: 'none', cursor: 'pointer', borderRadius: 999, padding: '9px 4px', fontSize: 13.5, fontWeight: 800,
-                         background: tab === id ? S.red : 'transparent', color: tab === id ? '#fff' : S.text, boxShadow: tab === id ? '0 4px 14px rgba(240,23,75,0.4)' : 'none' }}>{text}</button>
-              ))}
-            </div>
+          <p style={{ margin: '18px 12px 10px', fontSize: 19, fontWeight: 700 }}>{isMe ? tr('Mis contenidos') : tr('Contenidos')}</p>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, padding: '0 12px' }}>
+            {FILTERS.map(([id, icon, text]) => {
+              const on = filter === id;
+              return (
+                <button key={id} onClick={() => setFilter(id)} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7, padding: '9px 4px', borderRadius: 12, cursor: 'pointer',
+                         fontSize: 14, minWidth: 0, whiteSpace: 'nowrap', border: on ? 'none' : `1px solid ${S.isDark ? 'rgba(255,255,255,0.12)' : 'transparent'}`,
+                         background: on ? S.red : (S.isDark ? S.card : '#FDE8EE'), color: on ? '#fff' : S.text, boxShadow: on ? '0 4px 12px rgba(240,23,75,0.35)' : 'none' }}>
+                  <span style={{ color: on ? '#fff' : S.red, display: 'flex' }}><Icon name={icon} size={18} /></span>{text}
+                </button>
+              );
+            })}
           </div>
-
-          {tab === 'videos' && (
-            <>
-              <div style={{ display: 'flex', gap: 8, overflowX: 'auto', padding: '10px 14px', scrollbarWidth: 'none' }}>
-                <button onClick={() => setFilter('all')} style={chip(S, filter === 'all')}>▶ {tr('Todos')}</button>
-                <button onClick={() => setFilter('public')} style={chip(S, filter === 'public')}>🌐 {tr('Públicos')}</button>
-                <button onClick={() => setFilter('paid')} style={chip(S, filter === 'paid')}>🔒 {tr('De pago')}</button>
-                <button onClick={() => setSort(s => (s === 'recent' ? 'popular' : 'recent'))} style={{ ...chip(S, false), display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <Icon name="sort" size={15} />{sort === 'recent' ? tr('Más recientes') : tr('Más vistos')}
-                </button>
-              </div>
-              {posts === null && <p style={{ textAlign: 'center', color: S.muted }}>{tr('Cargando…')}</p>}
-              {posts !== null && !videos.length && <p style={{ textAlign: 'center', color: S.muted, padding: 24 }}>{isMe ? tr('Publica tu primer vídeo con el botón Publicar') : tr('Este canal todavía no tiene vídeos')}</p>}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '14px 10px', padding: '4px 14px 10px' }}>
-                {videos.map(v => (v.kind === 'post'
-                  ? <VideoTile key={v.id} S={S} thumb={v.post.media[0].thumb} duration={v.post.media[0].duration} title={postTitle(v.post) || tr('Vídeo')}
-                               meta={`${tr('{n} vistas', { n: api.compact(v.views) })} · ${api.ago(v.at)}`} onClick={() => openVideo(v)} />
-                  : <VideoTile key={v.id} S={S} thumb={v.rec.poster} duration={v.rec.duration} title={v.rec.title} locked={v.rec.locked}
-                               badgeText={v.paid ? `🔒 ${String(v.rec.price).replace('.', ',')} €` : tr('Directo')}
-                               meta={`${tr('{n} vistas', { n: api.compact(v.views) })} · ${api.ago(v.at)}`} onClick={() => openVideo(v)} />))}
-              </div>
-            </>
+          {posts === null && <p style={{ textAlign: 'center', color: S.muted }}>{tr('Cargando…')}</p>}
+          {posts !== null && !shown.length && (
+            <p style={{ textAlign: 'center', color: S.muted, padding: 24 }}>{isMe ? tr('Aquí saldrá lo que publiques con el botón Publicar') : tr('Este canal todavía no tiene nada aquí')}</p>
           )}
-
-          {tab === 'posts' && (
-            <div style={{ marginTop: 8 }}>
-              {posts?.map(p => <PostCard key={p.id} post={p} author={authors[p.userId] || ch} {...cardProps} />)}
-              {posts?.length === 0 && <p style={{ textAlign: 'center', color: S.muted, padding: 24 }}>{isMe ? tr('Todavía no has publicado nada') : tr('Este canal todavía no ha publicado nada')}</p>}
-            </div>
-          )}
-
-          {tab === 'live' && (
-            <div style={{ padding: '8px 14px' }}>
-              {!lives.length && <p style={{ textAlign: 'center', color: S.muted, padding: 20 }}>{tr('Ahora no está en directo ni tiene directos programados')}</p>}
-              {lives.map(d => (
-                <button key={d.id} onClick={() => (d.status === 'live' ? (d.locked ? setPaying(d) : navigate(`/directo/${d.id}/live`)) : null)}
-                        style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 12, padding: 12, marginBottom: 10, borderRadius: 16, border: `1px solid ${S.border}`,
-                                 background: S.card, color: S.text, cursor: d.status === 'live' ? 'pointer' : 'default', textAlign: 'left' }}>
-                  <span style={{ background: d.status === 'live' ? RED : S.chip, color: d.status === 'live' ? '#fff' : S.sub, fontWeight: 800, fontSize: 11, padding: '4px 8px', borderRadius: 6 }}>
-                    {d.status === 'live' ? tr('EN VIVO') : tr('Programado')}
-                  </span>
-                  <span style={{ flex: 1, minWidth: 0 }}>
-                    <span style={{ display: 'block', fontWeight: 800 }}>{d.title}</span>
-                    <span style={{ fontSize: 12.5, color: S.sub }}>{d.status === 'live' ? tr('Toca para verlo') : d.scheduledAt ? new Date(d.scheduledAt).toLocaleString(LOCALE, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : tr('Sin programar')}
-                      {d.price > 0 ? ` · ${String(d.price).replace('.', ',')} €` : ''}</span>
-                  </span>
-                </button>
-              ))}
-              {isMe && <div style={{ textAlign: 'center', paddingTop: 6 }}><button onClick={() => navigate('/directo')} style={{ ...chip(S, true), padding: '10px 20px' }}>🔴 {tr('Ir a Directo')}</button></div>}
-            </div>
-          )}
-
-          {tab === 'info' && (
-            <div style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-              {ch.bio ? <p style={{ margin: 0, fontSize: 15, lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{ch.bio}</p>
-                : <p style={{ margin: 0, color: S.muted }}>{isMe ? tr('Añade una descripción en Editar canal') : tr('Sin descripción')}</p>}
-              <InfoRow S={S} icon="user" text={`@${ch.handle}`} />
-              <InfoRow S={S} icon="users" text={tr('{a} seguidores · {b} siguiendo', { a: api.compact(ch.followers), b: api.compact(ch.following) })} onClick={() => setListOf('followers')} />
-              <InfoRow S={S} icon="image" text={tr('{n} publicaciones', { n: ch.posts })} />
-              <InfoRow S={S} icon="live" text={tr('En OldFace desde {d}', { d: new Date(ch.createdAt).toLocaleDateString(LOCALE, { month: 'long', year: 'numeric' }) })} />
-              {ch.isContact && <InfoRow S={S} icon="check" text={tr('Está en tus contactos')} />}
-            </div>
-          )}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '12px 8px', padding: '14px 12px 10px' }}>
+            {shown.map(x => <ContentTile key={`${x.kind}${x.id}`} S={S} item={x} isMe={isMe} onClick={() => openItem(x)} onMore={itemMore(x)} />)}
+          </div>
         </>
       )}
 
-      <BottomBar S={S} active={isMe ? 'channel' : null} onExplore={() => navigate('/social?view=explore')} onPublish={() => setComposer(true)}
+      <BottomBar S={S} active={composer ? 'publish' : isMe ? 'channel' : null} onHome={() => navigate('/social')}
+        onExplore={() => navigate('/social?view=explore')} onPublish={() => setComposer(true)}
         onMessages={() => navigate('/')} onChannel={() => (isMe ? window.scrollTo({ top: 0, behavior: 'smooth' }) : navigate(`/social/canal/${encodeURIComponent(user?.id)}`))} />
 
       {menuOpen && ch && <ChannelMenu S={S} ch={ch} toast={toast} onClose={() => setMenuOpen(false)} onEdit={() => setEditOpen(true)} onSaved={() => setSavedOpen(true)}
         onBlocked={async () => { const c = await loadChannel(); loadContent(c); }} />}
+      {adminOpen && ch && <AdminSheet S={S} ch={ch} toast={toast} onClose={() => setAdminOpen(false)} onEdit={() => setEditOpen(true)} onSaved={() => setSavedOpen(true)}
+        onEarnings={() => setEarningsOpen(true)} onBlocked={() => setBlockedOpen(true)} onDirectos={() => navigate('/directo')} />}
       {editOpen && ch && <EditChannelSheet S={S} ch={ch} user={user} toast={toast} onClose={() => setEditOpen(false)} onSaved={(c) => setCh(x => ({ ...x, ...c }))} />}
-      {composer && <ComposerSheet S={S} toast={toast} onClose={() => setComposer(false)}
+      {composer && <PublishScreen S={S} toast={toast} onClose={() => setComposer(false)}
+        onStory={() => navigate('/social', { state: { story: true } })} onSearch={() => navigate('/social', { state: { search: true } })}
+        onNotes={() => navigate('/social', { state: { notes: true } })}
         onPosted={(post, a) => { if (isMe) { setPosts(l => [post, ...(l || [])]); setAuthors(x => ({ ...x, ...a })); } }} />}
       {savedOpen && <SavedSheet S={S} toast={toast} onClose={() => setSavedOpen(false)} onOpenPost={(post, a) => { setSavedOpen(false); setDetail({ post, authors: a }); }} />}
+      {blockedOpen && <BlockedSheet S={S} toast={toast} onClose={() => setBlockedOpen(false)} />}
+      {earningsOpen && <EarningsSheet onClose={() => { setEarningsOpen(false); getEarnings().then(e => setEarned(e.earned || 0)).catch(() => {}); }} />}
+      {recEdit && <RecordingEditSheet rec={recEdit} onClose={() => setRecEdit(null)}
+        onSaved={(r) => { setRecs(l => l.map(x => (x.id === r.id ? { ...x, ...r } : x))); setRecEdit(null); }}
+        onDeleted={(id) => { setRecs(l => l.filter(x => x.id !== id)); setRecEdit(null); }} />}
       {listOf && ch && <FollowListSheet S={S} ch={ch} initial={listOf} onClose={() => setListOf(null)} onOpenChannel={(uid) => { setListOf(null); openChannel(uid); }} />}
       {postMenu && <PostMenu S={S} post={postMenu} author={authors[postMenu.userId] || ch} toast={toast} onClose={() => setPostMenu(null)}
         onChanged={replacePost} onDeleted={(id) => setPosts(l => l.filter(x => x.id !== id))} onOpenChannel={openChannel}
@@ -275,9 +314,13 @@ export default function SocialChannelPage() {
       {media && <MediaViewer post={media.post} start={media.index} onClose={() => setMedia(null)} />}
       {reels && <ReelsViewer posts={reels.posts} authors={{ ...authors, [ch.userId]: authors[ch.userId] || ch }} startIndex={Math.max(0, reels.index)} toast={toast}
         onClose={() => setReels(null)} onOpenChannel={(uid) => { setReels(null); openChannel(uid); }} onOpenComments={setCommentsFor} onChanged={replacePost} />}
-      {recFeed && <RecordingFeed recordings={recFeed.list} startIndex={Math.max(0, recFeed.index)} onClose={() => setRecFeed(null)}
-        onOpenChannel={() => setRecFeed(null)} onChanged={(r) => setRecs(l => l.map(x => (x.id === r.id ? r : x)))} />}
-      {detail && <PostDetail S={S} detail={detail} onClose={() => setDetail(null)} cardProps={{ ...cardProps, onChanged: () => {} }} />}
+      {recFeed && <RecordingPlayer S={S} list={recFeed.list} index={Math.max(0, recFeed.index)} toast={toast}
+        lives={lives.filter(d => d.status === 'live')} onClose={() => setRecFeed(null)}
+        onOpenChannel={(uid) => { setRecFeed(null); openChannel(uid); }}
+        onOpenLive={(d) => { setRecFeed(null); d.locked ? setPaying(d) : navigate(`/directo/${d.id}/live`); }}
+        onChanged={(r) => setRecs(l => l.map(x => (x.id === r.id ? { ...x, ...r } : x)))} />}
+      {detail && <PostDetail S={S} detail={detail} onClose={() => setDetail(null)}
+        cardProps={{ ...cardProps, onChanged: (p) => { replacePost(p); setDetail(d => ({ ...d, post: { ...d.post, ...p } })); } }} />}
       {paying && <PaySheet kind="directo" id={paying.id} price={paying.price} title={paying.title} ownerName={paying.creatorName}
         onClose={() => setPaying(null)} onUnlocked={() => { const d = paying; setPaying(null); navigate(`/directo/${d.id}/live`); }} />}
       <Toast text={toastText} />
@@ -285,24 +328,105 @@ export default function SocialChannelPage() {
   );
 }
 
-const coverBtn = (pos) => ({ position: 'absolute', top: 'calc(var(--sat, 0px) + 12px)', ...pos, width: 40, height: 40, borderRadius: '50%', border: 'none',
-                             background: 'rgba(0,0,0,0.35)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' });
+const headBtn = (S) => ({ width: 38, height: 38, borderRadius: '50%', border: 'none', cursor: 'pointer', flexShrink: 0, background: S.chip, color: S.text,
+                          display: 'flex', alignItems: 'center', justifyContent: 'center' });
 
 function Stat({ S, n, text, border, onClick }) {
   return (
-    <button onClick={onClick} style={{ flex: 1, background: 'none', border: 'none', borderLeft: border ? `1px solid ${S.border}` : 'none', color: S.text,
-             cursor: onClick ? 'pointer' : 'default', padding: '2px 0' }}>
-      <span style={{ display: 'block', fontSize: 20, fontWeight: 900 }}>{api.compact(n)}</span>
-      <span style={{ fontSize: 12.5, color: S.sub }}>{text}</span>
+    <button onClick={onClick} style={{ flex: 1, minWidth: 0, background: 'none', border: 'none', borderLeft: border ? `1px solid ${S.border}` : 'none', color: S.text,
+             cursor: onClick ? 'pointer' : 'default', padding: '2px 2px' }}>
+      <span style={{ display: 'block', fontSize: 19, fontWeight: 700, whiteSpace: 'nowrap' }}>{n}</span>
+      <span style={{ fontSize: 12, color: S.sub, display: 'inline-flex', alignItems: 'center', gap: 3, whiteSpace: 'nowrap' }}>{text}</span>
     </button>
   );
 }
 
-function InfoRow({ S, icon, text, onClick }) {
+/** Una miniatura de "Mis contenidos": vídeo, reel, foto, texto, grabación o directo, con su título y ⋮ */
+function ContentTile({ S, item, isMe, onClick, onMore }) {
+  const p = item.post, r = item.rec, d = item.live;
+  const m = p?.media?.[0];
+  const thumb = m ? (m.thumb || (m.type === 'image' ? m.url : null)) : r?.poster || null;
+  const playable = item.kind === 'video' || item.kind === 'reel' || item.kind === 'rec';
+  const duration = m?.duration || r?.duration || null;
+  const title = p ? (postTitle(p) || { video: tr('Vídeo'), reel: tr('Reel'), photo: tr('Foto'), text: tr('Texto') }[item.kind])
+    : r ? (r.title || tr('Directo')) : d.title;
+  const tag = (pos, bg, children) => (
+    <span style={{ position: 'absolute', ...pos, background: bg, color: '#fff', fontSize: 10.5, padding: '2px 6px', borderRadius: 5, display: 'flex', alignItems: 'center' }}>{children}</span>
+  );
   return (
-    <button onClick={onClick} style={{ display: 'flex', alignItems: 'center', gap: 10, background: 'none', border: 'none', color: S.text, padding: 0, cursor: onClick ? 'pointer' : 'default', fontSize: 14.5, textAlign: 'left' }}>
-      <span style={{ color: S.red, display: 'flex' }}><Icon name={icon} size={19} /></span>{text}
+    <div style={{ minWidth: 0 }}>
+      <div onClick={onClick} style={{ position: 'relative', aspectRatio: '16 / 11', borderRadius: 10, overflow: 'hidden', cursor: 'pointer',
+                                       background: item.kind === 'live' ? 'linear-gradient(135deg,#7A1030,#F0174B 55%,#FF8A3D)' : item.kind === 'text' ? (S.isDark ? S.card : '#F3F5FA') : '#000' }}>
+        {thumb && <img src={thumb} alt="" loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', filter: r?.locked ? 'blur(6px)' : 'none' }} />}
+        {item.kind === 'text' && <span style={{ position: 'absolute', inset: 0, padding: 8, fontSize: 11.5, lineHeight: 1.35, color: S.text, overflow: 'hidden', whiteSpace: 'pre-wrap' }}>{p.text}</span>}
+        {playable && (
+          <span style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <span style={{ width: 32, height: 32, borderRadius: '50%', background: 'rgba(0,0,0,0.55)', border: '1.5px solid rgba(255,255,255,0.9)', display: 'flex', alignItems: 'center', justifyContent: 'center', paddingLeft: 3, boxSizing: 'border-box' }}>
+              <Icon name="play" size={13} color="#fff" fill="#fff" />
+            </span>
+          </span>
+        )}
+        {duration ? tag({ right: 5, bottom: 5 }, 'rgba(0,0,0,0.7)', formatDuration(duration)) : null}
+        {item.kind === 'live' && tag({ left: 5, top: 5 }, d.status === 'live' ? RED : 'rgba(0,0,0,0.6)', d.status === 'live' ? tr('EN VIVO') : tr('Programado'))}
+        {item.kind === 'rec' && r.price > 0 && tag({ left: 5, top: 5 }, 'rgba(0,0,0,0.65)', `🔒 ${String(r.price).replace('.', ',')} €`)}
+        {item.kind === 'reel' && <span style={{ position: 'absolute', left: 5, top: 5, color: '#fff', display: 'flex' }}><Icon name="reels" size={15} /></span>}
+        {p?.media?.length > 1 && <span style={{ position: 'absolute', right: 5, top: 5, color: '#fff', display: 'flex' }}><Icon name="grid" size={14} /></span>}
+        {isMe && p && p.inChannel === false && tag({ left: 5, bottom: 5 }, 'rgba(0,0,0,0.65)', tr('Solo tú'))}
+      </div>
+      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 2, marginTop: 5 }}>
+        <span onClick={onClick} style={{ flex: 1, minWidth: 0, fontSize: 12.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', cursor: 'pointer' }}>{title}</span>
+        {onMore && <button onClick={onMore} aria-label={tr('Opciones')} style={{ background: 'none', border: 'none', color: S.text, cursor: 'pointer', padding: 0, display: 'flex', flexShrink: 0 }}>
+          <Icon name="dots" size={16} stroke={3} /></button>}
+      </div>
+    </div>
+  );
+}
+
+/** Administrar canal: ganancias, directos y grabaciones, editar, guardados, bloqueados y compartir */
+function AdminSheet({ S, ch, toast, onClose, onEdit, onSaved, onEarnings, onBlocked, onDirectos }) {
+  const row = (icon, text, sub, fn) => (
+    <button key={text} onClick={() => { onClose(); fn(); }} style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 14, padding: '13px 18px', background: 'none', border: 'none',
+             borderBottom: `1px solid ${S.border}`, color: S.text, cursor: 'pointer', textAlign: 'left' }}>
+      <span style={{ color: S.red, display: 'flex' }}><Icon name={icon} size={21} /></span>
+      <span style={{ flex: 1, minWidth: 0 }}>
+        <span style={{ display: 'block', fontSize: 15, fontWeight: 600 }}>{text}</span>
+        {sub && <span style={{ display: 'block', fontSize: 12.5, color: S.sub, marginTop: 1 }}>{sub}</span>}
+      </span>
+      <Icon name="chevron" size={16} />
     </button>
+  );
+  const share = async () => { const r = await shareText(`${ch.name} (@${ch.handle}) en OldFace\n${SHARE_BASE}/canal/${ch.handle}`); if (r === 'copied') toast(tr('Enlace copiado')); };
+  return (
+    <Sheet S={S} onClose={onClose} title={tr('Administrar canal')}>
+      {row('info', tr('Ganancias y retiradas'), tr('Lo que has ganado con tus directos de pago'), onEarnings)}
+      {row('live', tr('Mis directos y grabaciones'), tr('Emitir, programar, precio y quién los ve'), onDirectos)}
+      {row('edit', tr('Editar canal'), tr('Foto, portada, nombre, @usuario y descripción'), onEdit)}
+      {row('bookmark', tr('Mis guardados'), null, onSaved)}
+      {row('block', tr('Bloqueados'), tr('Canales que has bloqueado en Social'), onBlocked)}
+      {row('share', tr('Compartir canal'), null, share)}
+    </Sheet>
+  );
+}
+
+/** Canales que he bloqueado en Social (desbloquear) */
+function BlockedSheet({ S, toast, onClose }) {
+  const [list, setList] = useState(null);
+  useEffect(() => { api.blocked().then(d => setList(d.users || [])).catch(e => { toast(e.message); setList([]); }); }, [toast]);
+  const unblock = async (u) => {
+    try { await api.unblock(u.userId); setList(l => l.filter(x => x.userId !== u.userId)); toast(tr('Desbloqueado')); } catch (e) { toast(e.message); }
+  };
+  return (
+    <Sheet S={S} onClose={onClose} title={tr('Bloqueados')} full>
+      {!list && <p style={{ padding: 20, color: S.muted }}>{tr('Cargando…')}</p>}
+      {list?.length === 0 && <p style={{ padding: 30, textAlign: 'center', color: S.muted }}>{tr('No has bloqueado a nadie')}</p>}
+      {list?.map(u => (
+        <div key={u.userId} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 16px', borderBottom: `1px solid ${S.border}` }}>
+          <ChannelAvatar author={u} size={42} />
+          <span style={{ flex: 1, minWidth: 0, fontWeight: 600 }}>{u.name}{u.handle ? <span style={{ display: 'block', fontSize: 12.5, color: S.sub, fontWeight: 400 }}>@{u.handle}</span> : null}</span>
+          <button onClick={() => unblock(u)} style={{ ...chip(S, false), padding: '7px 14px' }}>{tr('Desbloquear')}</button>
+        </div>
+      ))}
+    </Sheet>
   );
 }
 

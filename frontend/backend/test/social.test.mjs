@@ -192,6 +192,45 @@ try {
   check('mis guardados', ids((await call('GET', `/social/saved?userId=${C}`, null, as(C))).body.posts).join() === pPub.id);
   check('vista: cuenta una por persona', (await call('POST', `/social/posts/${pVid.id}/view`, { userId: C }, as(C))).body.views === 1
         && (await call('POST', `/social/posts/${pVid.id}/view`, { userId: C }, as(C))).body.views === 1);
+  // ── Publicar (2026-12-02): ubicación, permitir comentarios, compartir en mi canal y reel ──
+  {
+    const r1 = await post(A, { text: 'Con opciones', location: '  Madrid  ', allowComments: false, inChannel: false });
+    check('publicar con opciones → 201', r1.status === 201, JSON.stringify(r1.body));
+    const po = r1.body.post || {};
+    check('guarda ubicación, comentarios y canal', po.location === 'Madrid' && po.allowComments === false && po.inChannel === false && po.reel === false, JSON.stringify(po));
+    check('allowComments que no es sí/no → 400', (await post(A, { text: 'x', allowComments: 'no' })).status === 400);
+    check('inChannel que no es sí/no → 400', (await post(A, { text: 'x', inChannel: 1 })).status === 400);
+    check('reel con una foto → 400', (await post(A, { text: 'x', media: [f('f1.jpg')], reel: true })).status === 400);
+    check('reel sin vídeo → 400', (await post(A, { text: 'x', reel: true })).status === 400);
+    const rReel = (await post(A, { text: 'Mi reel', media: [f('v2.mp4')], reel: true })).body.post;
+    check('reel con un vídeo → se marca', rReel?.reel === true);
+    check('comentar con los comentarios desactivados → 403', (await call('POST', `/social/posts/${po.id}/comments`, { userId: C, text: 'hola' }, as(C))).status === 403);
+    check('ni su autora puede comentar → 403', (await call('POST', `/social/posts/${po.id}/comments`, { userId: A, text: 'hola' }, as(A))).status === 403);
+    const chC = (await call('GET', `/social/channels/${A}/posts?userId=${C}`, null, as(C))).body.posts.map(p => p.id);
+    const chA = (await call('GET', `/social/channels/${A}/posts?userId=${A}`, null, as(A))).body.posts.map(p => p.id);
+    check('sin "Compartir en mi canal": otros no la ven en el canal, la autora sí', !chC.includes(po.id) && chA.includes(po.id));
+    check('…pero sale en el muro', (await call('GET', `/social/posts/${po.id}?userId=${C}`, null, as(C))).status === 200);
+    const nC = (await call('GET', `/social/channels/${A}?userId=${C}`, null, as(C))).body.posts;
+    const nA = (await call('GET', `/social/me?userId=${A}`, null, as(A))).body.posts;
+    check('el número de publicaciones del canal no la cuenta para los demás', nA === nC + 1, JSON.stringify({ nA, nC }));
+    const reels = (await call('GET', `/social/channels/${A}/posts?userId=${C}&type=reel`, null, as(C))).body.posts.map(p => p.id);
+    const vids = (await call('GET', `/social/channels/${A}/posts?userId=${C}&type=video`, null, as(C))).body.posts.map(p => p.id);
+    check('canal: los reels van en "Reels" y no en "Vídeos"', reels.join() === rReel.id && !vids.includes(rReel.id), JSON.stringify({ reels, vids }));
+    const texts = (await call('GET', `/social/channels/${A}/posts?userId=${C}&type=text`, null, as(C))).body.posts;
+    check('canal: "Textos" solo trae publicaciones sin fotos ni vídeo', texts.length > 0 && texts.every(p => !p.media.length));
+    check('Carlos no puede cambiar las opciones de Ana (404)', (await call('PUT', `/social/posts/${po.id}`, { userId: C, allowComments: true }, as(C))).status === 404);
+    const ed = (await call('PUT', `/social/posts/${po.id}`, { userId: A, allowComments: true, inChannel: true, location: '' }, as(A))).body.post;
+    check('editar: volver a permitir comentarios y mostrar en el canal', ed?.allowComments === true && ed?.inChannel === true && ed?.location === null, JSON.stringify(ed));
+    check('…y ya se puede comentar', (await call('POST', `/social/posts/${po.id}/comments`, { userId: C, text: 'hola' }, as(C))).status === 201);
+    check('editar con un valor no válido → 400', (await call('PUT', `/social/posts/${po.id}`, { userId: A, inChannel: 'si' }, as(A))).status === 400);
+    for (const id of [po.id, rReel.id]) await call('DELETE', `/social/posts/${id}?userId=${A}`, null, as(A));
+  }
+  // Compartir: cuenta una vez por persona, solo lo que se puede ver, nunca sin sesión
+  check('compartir: sin token → 401', (await call('POST', `/social/posts/${pPub.id}/share`, { userId: C })).status === 401);
+  check('compartir: cuenta una por persona', (await call('POST', `/social/posts/${pPub.id}/share`, { userId: C }, as(C))).body.shares === 1
+        && (await call('POST', `/social/posts/${pPub.id}/share`, { userId: C }, as(C))).body.shares === 1);
+  check('compartir: lo de contactos no se puede si no eres contacto (404)', (await call('POST', `/social/posts/${pCon.id}/share`, { userId: C }, as(C))).status === 404);
+  check('compartir: la publicación enseña el número', (await call('GET', `/social/posts/${pPub.id}?userId=${C}`, null, as(C))).body.post?.shares === 1);
   check('las vistas de la autora no cuentan', (await call('POST', `/social/posts/${pVid.id}/view`, { userId: A }, as(A))).body.views === 1);
   const chA = (await call('GET', `/social/channels/${A}?userId=${C}`, null, as(C))).body;
   check('números del canal: seguidores, vídeos y visualizaciones', chA.followers === 1 && chA.videos === 1 && chA.views === 1, JSON.stringify(chA));

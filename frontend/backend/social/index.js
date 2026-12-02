@@ -20,7 +20,7 @@ const CATEGORIES = ['musica', 'juegos', 'deportes', 'viajes', 'cocina', 'belleza
 const VISIBILITY = ['public', 'contacts'];
 const IMAGE_EXT = ['.jpg', '.jpeg', '.png', '.webp', '.gif'];
 const VIDEO_EXT = ['.mp4', '.webm', '.3gp', '.mov'];
-const MAX_MEDIA = 10, MAX_TEXT = 2200, MAX_COMMENT = 500, MAX_BIO = 300, PAGE = 20;
+const MAX_MEDIA = 10, MAX_TEXT = 2200, MAX_COMMENT = 500, MAX_BIO = 300, MAX_LOCATION = 60, PAGE = 20;
 const DAILY = { post: 30, comment: 300, report: 30 };
 const RESERVED = ['oldface', 'admin', 'administrador', 'soporte', 'support', 'willy', 'directo', 'directos', 'social'];
 const FILE_RE = /\/files\/([\w.-]+)$/;
@@ -129,6 +129,7 @@ module.exports = function social({ router, authUser, adminAuth, loadJSON, saveJS
       id: p.id, userId: p.userId, text: p.text, category: p.category, visibility: p.visibility,
       media: p.media.map(m => ({ type: m.type, url: fileUrl(m.file), thumb: fileUrl(m.thumb), duration: m.duration || null })),
       createdAt: p.createdAt, editedAt: p.editedAt || null, likes: p.likes || 0, comments: p.comments || 0, views: p.views || 0,
+      shares: p.shares || 0, location: p.location || null, allowComments: !p.noComments, inChannel: !p.hideInChannel, reel: !!p.reel,
       liked: likes.map.has(`${p.id}|${viewerId}`), saved: saves.map.has(`${viewerId}|${p.id}`), mine: p.userId === viewerId,
       ...(p.userId === viewerId && p.hiddenByAdmin ? { hiddenByAdmin: true } : {}),
     };
@@ -255,6 +256,26 @@ module.exports = function social({ router, authUser, adminAuth, loadJSON, saveJS
     return item?.type === 'image' ? { name: item.file } : null;
   }
 
+  /** Opciones de Publicar: { location, allowComments, inChannel, reel } → campos guardados (o { error }) */
+  function postOptions(body, media) {
+    const out = {};
+    if (body.location !== undefined) out.location = cleanText(body.location, MAX_LOCATION) || null;
+    if (body.allowComments !== undefined) {
+      if (typeof body.allowComments !== 'boolean') return { error: 'Valor no válido en "Permitir comentarios"' };
+      out.noComments = !body.allowComments;
+    }
+    if (body.inChannel !== undefined) {
+      if (typeof body.inChannel !== 'boolean') return { error: 'Valor no válido en "Compartir en mi canal"' };
+      out.hideInChannel = !body.inChannel;
+    }
+    if (body.reel !== undefined) {
+      if (typeof body.reel !== 'boolean') return { error: 'Valor no válido en "Reel"' };
+      if (body.reel && !(media.length === 1 && media[0].type === 'video')) return { error: 'Un reel es un solo vídeo' };
+      out.reel = body.reel;
+    }
+    return out;
+  }
+
   // ═══ Rutas de la app (todas con sesión) ═══
 
   /** GET /social/categories — categorías de las publicaciones */
@@ -274,7 +295,8 @@ module.exports = function social({ router, authUser, adminAuth, loadJSON, saveJS
   function channelFor(uid, viewerId) {
     const p = profiles.map.get(uid);
     const extra = channelExtras(uid, viewerId) || {};
-    const own = [...posts.map.values()].filter(x => x.userId === uid && !x.hiddenByAdmin);
+    // Lo publicado sin "Compartir en mi canal" solo cuenta para su autor
+    const own = [...posts.map.values()].filter(x => x.userId === uid && !x.hiddenByAdmin && (!x.hideInChannel || uid === viewerId));
     return {
       ...authorOf(uid), bio: p.bio, cover: fileUrl(p.cover), banned: !!p.banned, createdAt: p.createdAt,
       followers: followersOf.get(uid)?.size || 0, following: followingOf.get(uid)?.size || 0,
@@ -327,15 +349,17 @@ module.exports = function social({ router, authUser, adminAuth, loadJSON, saveJS
     res.json(channelFor(uid, uid));
   });
 
-  /** GET /social/channels/:key/posts?type=all|video|photo&visibility=all|public&sort=recent|popular&page= */
+  /** GET /social/channels/:key/posts?type=all|video|photo|text|reel&visibility=all|public&sort=recent|popular&page=
+   *  (lo publicado sin "Compartir en mi canal" solo lo ve su autor en el canal; en el muro sale igual) */
   router.get('/social/channels/:key/posts', (req, res) => {
     const viewerId = authUser(req, res, req.query.userId);
     if (!viewerId) return;
     const uid = userIdOf(req.params.key);
     if (!uid || blocked(uid, viewerId)) return res.status(404).json({ error: 'Canal no encontrado' });
     const { type = 'all', visibility = 'all', sort = 'recent' } = req.query;
-    const list = visiblePosts(viewerId).filter(p => p.userId === uid
-      && (type === 'video' ? isVideo(p) : type === 'photo' ? p.media.length && !isVideo(p) : true)
+    const list = visiblePosts(viewerId).filter(p => p.userId === uid && (!p.hideInChannel || uid === viewerId)
+      && (type === 'video' ? isVideo(p) && !p.reel : type === 'photo' ? p.media.length && !isVideo(p)
+        : type === 'text' ? !p.media.length : type === 'reel' ? !!p.reel : true)
       && (visibility === 'public' ? p.visibility === 'public' : true))
       .sort(sort === 'popular' ? (a, b) => (b.views + b.likes * 5) - (a.views + a.likes * 5) : recent);
     res.json(pageOf(list, viewerId, req.query.page));
@@ -408,9 +432,11 @@ module.exports = function social({ router, authUser, adminAuth, loadJSON, saveJS
     if (!VISIBILITY.includes(visibility)) return res.status(400).json({ error: 'Visibilidad no válida' });
     const category = req.body?.category ?? 'otros';
     if (!CATEGORIES.includes(category)) return res.status(400).json({ error: 'Categoría no válida' });
+    const opts = postOptions(req.body, media);
+    if (opts.error) return res.status(400).json({ error: opts.error });
     if (overLimit('post', uid)) return res.status(429).json({ error: 'Has llegado al máximo de publicaciones de hoy' });
     const p = { id: id('sp'), userId: uid, text, category, visibility, media, likes: 0, comments: 0, views: 0,
-                prepared: !media.length, hiddenByAdmin: false, createdAt: Date.now() };
+                prepared: !media.length, hiddenByAdmin: false, createdAt: Date.now(), ...opts };
     posts.map.set(p.id, p);
     posts.save();
     queueMedia(p);
@@ -442,6 +468,9 @@ module.exports = function social({ router, authUser, adminAuth, loadJSON, saveJS
     if (category !== undefined && !CATEGORIES.includes(category)) return res.status(400).json({ error: 'Categoría no válida' });
     if (visibility !== undefined && !VISIBILITY.includes(visibility)) return res.status(400).json({ error: 'Visibilidad no válida' });
     if (text !== undefined && !cleanText(text, MAX_TEXT) && !p.media.length) return res.status(400).json({ error: 'Escribe algo' });
+    const opts = postOptions(req.body || {}, p.media);
+    if (opts.error) return res.status(400).json({ error: opts.error });
+    Object.assign(p, opts);
     if (text !== undefined) p.text = cleanText(text, MAX_TEXT);
     if (category !== undefined) p.category = category;
     if (visibility !== undefined) p.visibility = visibility;
@@ -489,6 +518,23 @@ module.exports = function social({ router, authUser, adminAuth, loadJSON, saveJS
       posts.save();
     }
     res.json({ views: p.views || 0 });
+  });
+
+  /** POST /social/posts/:id/share — la ha compartido (cuenta una vez por persona mientras el servidor sigue en marcha) */
+  const shared = new Set();
+  router.post('/social/posts/:id/share', (req, res) => {
+    const viewerId = authUser(req, res, req.body?.userId);
+    if (!viewerId) return;
+    const p = posts.map.get(req.params.id);
+    if (!canSeePost(p, viewerId)) return res.status(404).json({ error: 'Publicación no encontrada' });
+    const k = `${p.id}|${viewerId}`;
+    if (!shared.has(k)) {
+      shared.add(k);
+      if (shared.size > 200000) shared.clear();
+      p.shares = (p.shares || 0) + 1;
+      posts.save();
+    }
+    res.json({ shares: p.shares || 0 });
   });
 
   /** POST /social/posts/:id/like y DELETE — me gusta / quitarlo */
@@ -559,6 +605,7 @@ module.exports = function social({ router, authUser, adminAuth, loadJSON, saveJS
     const p = posts.map.get(req.params.id);
     if (!canSeePost(p, uid)) return res.status(404).json({ error: 'Publicación no encontrada' });
     if (ensureProfile(uid).banned) return res.status(403).json({ error: 'Tu canal está suspendido' });
+    if (p.noComments) return res.status(403).json({ error: 'Los comentarios están desactivados en esta publicación' });
     const text = cleanText(req.body?.text, MAX_COMMENT);
     if (!text) return res.status(400).json({ error: 'El comentario está vacío' });
     if (overLimit('comment', uid)) return res.status(429).json({ error: 'Has llegado al máximo de comentarios de hoy' });
@@ -846,5 +893,7 @@ module.exports = function social({ router, authUser, adminAuth, loadJSON, saveJS
   }
 
   console.log(`[social] ${profiles.map.size} canales · ${posts.map.size} publicaciones · ${follows.map.size} seguimientos`);
-  return { notifyLive, forgetUser, blockedEither, CATEGORIES };
+  /** ¿viewerId sigue a uid en Social? (botón Seguir de directos y grabaciones) */
+  const isFollowing = (viewerId, uid) => !!viewerId && follows.map.has(`${viewerId}|${uid}`);
+  return { notifyLive, forgetUser, blockedEither, isFollowing, CATEGORIES };
 };

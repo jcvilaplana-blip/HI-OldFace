@@ -1,9 +1,10 @@
 /**
  * SocialPage — la red social de OldFace (/social).
- *   · Arriba: logo, buscador, avisos y mi canal. Pestañas Para ti · Reels · Siguiendo · Directos.
+ *   · Arriba (sin logo): buscador, avisos y mi canal. Pestañas Para ti · Reels · Siguiendo · Directos.
  *   · Historias: los estados de siempre (con su privacidad), en fila.
  *   · Para ti / Siguiendo: muro de publicaciones. Reels: vídeos verticales a pantalla completa.
- *   · Directos: en vivo ahora y grabaciones (los que puedo ver; se emiten desde la pantalla Directo).
+ *   · Directos: galería "Todos los directos" (En vivo ahora · Grabaciones, con Seguir); las grabaciones se abren en
+ *     RecordingPlayer (SocialPlayer.jsx: vídeo con controles, "Más directos" debajo y pantalla completa).
  *   · Explorar (barra de abajo): categorías, en vivo, grabaciones, vídeos y fotos, cada uno con Público / Privado.
  * Público = cualquier usuario de OldFace · Privado = de mis contactos. Todo lo filtra el servidor.
  * /social?post=ID abre una publicación (enlaces compartidos y avisos).
@@ -15,14 +16,15 @@ import { useThemeStore, DARK, LIGHT } from '../store/themeStore';
 import { useBackClose } from '../utils/backHandler';
 import { onRtc } from '../utils/rtcClient';
 import * as api from '../utils/social';
-import { listDirectos, listRecordings } from '../utils/directos';
+import { listDirectos, listRecordings, formatDuration } from '../utils/directos';
 import StatusList from '../components/StatusList.jsx';
-import { RecordingFeed } from '../components/LiveRecordings';
+import { RecordingPlayer } from '../components/SocialPlayer.jsx';
 import { PaySheet } from '../components/LivePay';
 import {
   useSocialTheme, useToast, Toast, Icon, ChannelAvatar, Verified, Segmented, BottomBar, PostCard, PostMenu, MediaViewer,
-  ReelsViewer, CommentsSheet, ComposerSheet, NotificationsSheet, VideoTile, PhotoTile, PostDetail, postTitle, chip, RED,
+  ReelsViewer, CommentsSheet, NotificationsSheet, VideoTile, PhotoTile, PostDetail, Sheet, postTitle, chip, shareText, RED,
 } from '../components/SocialUI.jsx';
+import { PublishScreen } from '../components/SocialComposer.jsx';
 import { tr } from '../i18n';
 
 const EMPTY = { posts: [], authors: {}, next: 0, loading: false, loaded: false };
@@ -51,8 +53,22 @@ export default function SocialPage() {
   const [notesOpen, setNotesOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [detail, setDetail] = useState(null);           // { post, authors }
+  const [extraAuthors, setExtraAuthors] = useState({}); // autores de Explorar (menú ⋮ de un vídeo)
+  const [storySignal, setStorySignal] = useState(0);    // Publicar → Historia abre el creador de estados
 
   useBackClose(view === 'explore', () => setView('home'));
+  const scroller = useRef(null);
+  const goHome = () => { setView('home'); setTab('foryou'); scroller.current?.scrollTo({ top: 0, behavior: 'smooth' }); };
+  const newStory = useCallback(() => { setView('home'); setTab('foryou'); setStorySignal(n => n + 1); }, []);
+  // Desde Mi canal: Publicar → Historia, Buscar y Avisos llegan aquí con { story | search | notes: true }
+  useEffect(() => {
+    const st = location.state;
+    if (!st) return;
+    if (st.story) newStory();
+    if (st.search) setSearchOpen(true);
+    if (st.notes) { setNotesOpen(true); setMe(m => (m ? { ...m, unread: 0 } : m)); }
+    navigate(location.pathname + location.search, { replace: true, state: null });
+  }, [location.state]); // eslint-disable-line
 
   const openChannel = useCallback((uid) => uid && navigate(`/social/canal/${encodeURIComponent(uid)}`), [navigate]);
   const openLive = useCallback((id) => id && navigate(`/directo/${encodeURIComponent(id)}/live`), [navigate]);
@@ -87,7 +103,8 @@ export default function SocialPage() {
       });
     } catch (e) {
       toast(e.message);
-      setLists(l => ({ ...l, [which]: { ...l[which], loading: false, loaded: true } }));
+      // next: null → no se vuelve a pedir sola en bucle (se reintenta al cambiar de pestaña o al volver a entrar)
+      setLists(l => ({ ...l, [which]: { ...l[which], loading: false, loaded: !!l[which].posts.length, next: null } }));
     }
   }, [toast]);
   useEffect(() => { if ((tab === 'foryou' || tab === 'following') && !lists[tab].loaded) load(tab, true); }, [tab]); // eslint-disable-line
@@ -115,8 +132,8 @@ export default function SocialPage() {
     S, toast, onOpenChannel: openChannel, onChanged: replacePost, onMenu: setMenuFor, onOpenComments: setCommentsFor,
     onOpenMedia: (post, index) => setMedia({ post, index }), onOpenVideo: (post) => openVideo(post, list, authors),
   });
-  const authorsAll = useMemo(() => ({ ...lists.foryou.authors, ...lists.following.authors, ...(detail?.authors || {}), ...(reels?.authors || {}) }),
-    [lists, detail, reels]);
+  const authorsAll = useMemo(() => ({ ...lists.foryou.authors, ...lists.following.authors, ...(detail?.authors || {}), ...(reels?.authors || {}), ...extraAuthors }),
+    [lists, detail, reels, extraAuthors]);
 
   // Cargar más al llegar al final
   const sentinel = useRef(null);
@@ -131,25 +148,24 @@ export default function SocialPage() {
   }, [view, tab, current.next, current.loading, current.loaded, load]);
 
   return (
-    <div style={{ height: '100dvh', overflowY: 'auto', WebkitOverflowScrolling: 'touch', background: S.bg, color: S.text, paddingBottom: 'calc(80px + env(safe-area-inset-bottom, 0px))', '--social-bg': S.bg }}>
+    <div ref={scroller} style={{ height: '100dvh', overflowY: 'auto', WebkitOverflowScrolling: 'touch', background: S.bg, color: S.text, paddingBottom: 'calc(92px + env(safe-area-inset-bottom, 0px))', '--social-bg': S.bg }}>
       {/* Cabecera */}
       <div style={{ position: 'sticky', top: 0, zIndex: 50, background: S.surface, paddingTop: 'var(--sat, 0px)', borderBottom: `1px solid ${S.border}` }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px 6px' }}>
-          <button onClick={() => navigate('/')} aria-label={tr('Volver a OldFace')} style={{ width: 46, height: 46, borderRadius: '50%', border: 'none', padding: 0, cursor: 'pointer',
-                   background: '#fff', boxShadow: '0 2px 10px rgba(0,0,0,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-            <img src="/logo-oldface.png" alt="OldFace" style={{ width: 34, height: 34, objectFit: 'contain' }} />
-          </button>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <p style={{ margin: 0, fontSize: 22, fontWeight: 900, letterSpacing: -0.4, lineHeight: 1.1 }}>OldFace</p>
-            <p style={{ margin: 0, fontSize: 12.5, color: S.sub }}>{tr('Tu red social y directos')}</p>
-          </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 14px 4px' }}>
+          <div style={{ flex: 1 }} />
           <RoundIcon S={S} label={tr('Buscar')} onClick={() => setSearchOpen(true)}><Icon name="search" size={21} /></RoundIcon>
           <RoundIcon S={S} label={tr('Avisos')} onClick={() => { setNotesOpen(true); setMe(m => (m ? { ...m, unread: 0 } : m)); }}>
             <Icon name="bell" size={21} />
             {me?.unread > 0 && <span style={{ position: 'absolute', top: 6, right: 7, minWidth: 9, height: 9, borderRadius: 9, background: RED, border: `2px solid ${S.surface}` }} />}
           </RoundIcon>
           <button onClick={() => openChannel(user?.id)} aria-label={tr('Mi canal')} style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 }}>
-            <ChannelAvatar author={me ? { ...me, avatar: me.avatar || user?.avatar || null } : { name: user?.name }} size={38} ring ringBg={S.surface} />
+            <span style={{ position: 'relative', display: 'flex' }}>
+              <ChannelAvatar author={me ? { ...me, avatar: me.avatar || user?.avatar || null } : { name: user?.name }} size={46} ring ringBg={S.surface} />
+              <span style={{ position: 'absolute', right: -3, bottom: -2, width: 19, height: 19, borderRadius: '50%', background: RED, color: '#fff',
+                             border: `2px solid ${S.surface}`, display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'content-box' }}>
+                <Icon name="video" size={10} fill="#fff" stroke={1.5} />
+              </span>
+            </span>
             <span style={{ fontSize: 10.5, color: S.sub, fontWeight: 700 }}>{tr('Tú')}</span>
           </button>
         </div>
@@ -171,7 +187,7 @@ export default function SocialPage() {
       {view === 'home' && tab !== 'directos' && (
         <>
           <div style={{ background: S.surface, borderBottom: `1px solid ${S.border}`, padding: '10px 0 8px' }}>
-            <StatusList row user={user} T={T} isDark={isDark} accent={RED} />
+            <StatusList row user={user} T={T} isDark={isDark} accent={RED} createSignal={storySignal} />
           </div>
           {current.posts.map(p => (
             <PostCard key={p.id} post={p} author={current.authors[p.userId]} {...cardProps(current.authors, current.posts)} />
@@ -187,19 +203,22 @@ export default function SocialPage() {
         </>
       )}
 
-      {view === 'home' && tab === 'directos' && <DirectosTab S={S} toast={toast} onOpenChannel={openChannel} onOpenLive={openLive} onGoDirecto={() => navigate('/directo')} />}
+      {view === 'home' && tab === 'directos' && <DirectosTab S={S} me={user?.id} toast={toast} onOpenChannel={openChannel} onOpenLive={openLive} onGoDirecto={() => navigate('/directo')} />}
 
       {view === 'explore' && (
         <ExploreView S={S} toast={toast} onOpenChannel={openChannel} onOpenLive={openLive}
           onOpenPost={(post, authors) => setDetail({ post, authors })}
           onOpenVideo={(post, list, authors) => openVideo(post, list, authors)}
-          onSeeDirectos={() => { setView('home'); setTab('directos'); }} />
+          onSeeDirectos={() => { setView('home'); setTab('directos'); }}
+          onMenu={(post, authors) => { setExtraAuthors(a => ({ ...a, ...authors })); setMenuFor(post); }} />
       )}
 
-      <BottomBar S={S} active={view === 'explore' ? 'explore' : null} onExplore={() => setView('explore')} onPublish={() => setComposer(true)}
+      <BottomBar S={S} active={composer ? 'publish' : view === 'explore' ? 'explore' : 'home'} onHome={() => { setComposer(false); goHome(); }}
+        onExplore={() => { setComposer(false); setView('explore'); }} onPublish={() => setComposer(true)}
         onMessages={() => navigate('/')} onChannel={() => openChannel(user?.id)} />
 
-      {composer && <ComposerSheet S={S} toast={toast} onClose={() => setComposer(false)}
+      {composer && <PublishScreen S={S} toast={toast} unread={me?.unread || 0} onClose={() => setComposer(false)} onStory={newStory}
+        onSearch={() => setSearchOpen(true)} onNotes={() => { setNotesOpen(true); setMe(m => (m ? { ...m, unread: 0 } : m)); }}
         onPosted={(post, authors) => setLists(l => ({ ...l, foryou: { ...l.foryou, posts: [post, ...l.foryou.posts], authors: { ...l.foryou.authors, ...authors } } }))} />}
       {commentsFor && <CommentsSheet S={S} post={commentsFor} toast={toast} onClose={() => setCommentsFor(null)} onOpenChannel={openChannel}
         onCount={(n) => replacePost({ id: commentsFor.id, comments: n })} />}
@@ -241,16 +260,35 @@ function Empty({ S, icon, title, text, action }) {
   );
 }
 
-function SectionHead({ S, icon, title, right, onAll }) {
+function SectionHead({ S, icon, iconColor, title, right, onAll }) {
   return (
-    <div style={{ padding: '18px 14px 10px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <span style={{ color: icon === 'live' ? S.red : S.text, display: 'flex' }}><Icon name={icon} size={22} /></span>
-        <p style={{ margin: 0, flex: 1, fontSize: 18, fontWeight: 800, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{title}</p>
-        {onAll && <button onClick={onAll} style={{ background: 'none', border: 'none', color: S.red, fontWeight: 800, fontSize: 13.5, cursor: 'pointer', whiteSpace: 'nowrap', padding: 0 }}>{tr('Ver todas')} ›</button>}
-      </div>
-      {right && <div style={{ marginTop: 10 }}>{right}</div>}
+    <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '16px 10px 10px 12px' }}>
+      <span style={{ color: iconColor || S.text, display: 'flex', flexShrink: 0 }}><Icon name={icon} size={23} /></span>
+      <p style={{ margin: 0, flex: 1, minWidth: 0, fontSize: 15.5, fontWeight: 600, letterSpacing: -0.3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{title}</p>
+      {right}
+      {onAll && <button onClick={onAll} style={{ background: 'none', border: 'none', color: S.red, fontWeight: 500, fontSize: 13, letterSpacing: -0.2, cursor: 'pointer', whiteSpace: 'nowrap',
+                                              padding: '0 0 0 2px', display: 'flex', alignItems: 'center', gap: 0, flexShrink: 0 }}>
+        {tr('Ver todas')}<Icon name="chevron" size={15} stroke={2.6} /></button>}
     </div>
+  );
+}
+
+/** Opciones ⋮ de un directo o una grabación: ver el canal y compartir el enlace del directo */
+function TileMenu({ S, item, toast, onClose, onOpenChannel }) {
+  const row = (icon, text, fn) => (
+    <button onClick={fn} style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 14, padding: '14px 18px', background: 'none', border: 'none',
+             borderBottom: `1px solid ${S.border}`, color: S.text, fontSize: 15, cursor: 'pointer', textAlign: 'left' }}><Icon name={icon} size={20} />{text}</button>
+  );
+  return (
+    <Sheet S={S} onClose={onClose} title={item.title || tr('Opciones')}>
+      {item.ownerId && row('user', tr('Ver canal'), () => { onClose(); onOpenChannel(item.ownerId); })}
+      {item.link && row('share', tr('Compartir enlace'), async () => {
+        const r = await shareText(`${item.title ? `${item.title}
+` : ''}${item.link}`);
+        if (r === 'copied') toast(tr('Enlace copiado'));
+        onClose();
+      })}
+    </Sheet>
   );
 }
 
@@ -259,51 +297,96 @@ const Row = ({ children }) => (
 );
 
 const liveMeta = (d) => d.description || (d.status === 'live' ? tr('En vivo ahora') : tr('Programado'));
-const recMeta = (r) => `${tr('{n} vistas', { n: api.compact(r.views || 0) })} · ${api.ago(r.createdAt)}`;
-const postMeta = (p) => `${tr('{n} vistas', { n: api.compact(p.views || 0) })} · ${api.ago(p.createdAt)}`;
+const recMeta = (r) => `${tr('{n} vistas', { n: api.compact(r.views || 0) })} • ${api.ago(r.createdAt)}`;
+const postMeta = (p) => `${tr('{n} vistas', { n: api.compact(p.views || 0) })} • ${api.ago(p.createdAt)}`;
+const liveAvatar = (d) => ({ name: d.creatorName, avatar: d.creatorAvatar || null });
+const liveLink = (d) => `https://oldface.app/directo/${encodeURIComponent(d.id)}/live`;
+const liveItem = (d) => ({ title: d.title, ownerId: d.creatorId, link: liveLink(d) });
+const recItem = (r) => ({ title: r.title, ownerId: r.ownerId });
+/** 3 miniaturas por fila, como en la referencia */
+const W3 = 'min(calc((100vw - 44px) / 3), 210px)';
+/** Botones de categoría pequeños */
+const catChip = (S, on) => ({ ...chip(S, on), padding: '6px 10px', fontSize: 12, fontWeight: 500, boxShadow: on ? '0 3px 10px rgba(240,23,75,0.3)' : 'none',
+                               background: on ? S.red : (S.isDark ? S.surface : '#fff'), display: 'inline-flex', alignItems: 'center', gap: 5 });
 
-/** Pestaña Directos: en vivo ahora y grabaciones */
-function DirectosTab({ S, toast, onOpenChannel, onOpenLive, onGoDirecto }) {
+/** Pestaña Directos = galería "Todos los directos": En vivo ahora · Grabaciones, 2 columnas con Seguir */
+function DirectosTab({ S, me, toast, onOpenChannel, onOpenLive, onGoDirecto }) {
   const [live, setLive] = useState(null);
   const [recs, setRecs] = useState(null);
-  const [scope, setScope] = useState('public');
-  const [feed, setFeed] = useState(null);
+  const [which, setWhich] = useState('live');          // live | recs
+  const [player, setPlayer] = useState(null);          // índice de la grabación abierta
   const [paying, setPaying] = useState(null);
+  const [followed, setFollowed] = useState({});        // userId → true (seguido desde aquí)
   const load = useCallback(() => {
     listDirectos().then(l => setLive(l.filter(d => d.status === 'live'))).catch(e => { setLive([]); toast(e.message); });
     listRecordings().then(d => setRecs(d.recordings || [])).catch(() => setRecs([]));
   }, [toast]);
   useEffect(() => { load(); const off = onRtc('live:started', load); return off; }, [load]);
-  const shown = (recs || []).filter(r => (scope === 'public' ? r.visibility === 'public' : r.visibility !== 'public'));
   const watch = (d) => (d.locked ? setPaying(d) : onOpenLive(d.id));
+  const follow = async (uid, name) => {
+    try { await api.follow(uid); setFollowed(f => ({ ...f, [uid]: true })); toast(tr('Ahora sigues a {name}', { name })); } catch (e) { toast(e.message); }
+  };
+  const canFollow = (uid, already) => uid && uid !== me && !already && !followed[uid];
+  const list = which === 'live' ? live : recs;
   return (
     <>
-      <SectionHead S={S} icon="live" title={tr('En vivo ahora')} />
-      {live === null && <p style={{ padding: '0 14px', color: S.muted }}>{tr('Cargando…')}</p>}
-      {live?.length === 0 && <p style={{ padding: '0 14px', color: S.muted, fontSize: 14 }}>{tr('Ahora mismo no hay nadie en directo')}</p>}
+      <p style={{ margin: '14px 14px 10px', fontSize: 21, fontWeight: 700 }}>{tr('Todos los directos')}</p>
+      <div style={{ display: 'flex', gap: 8, padding: '0 14px 12px' }}>
+        {[['live', tr('En vivo ahora')], ['recs', tr('Grabaciones')]].map(([id, text]) => (
+          <button key={id} onClick={() => setWhich(id)} style={{ flex: 1, border: which === id ? 'none' : `1px solid ${S.border}`, borderRadius: 999, padding: '9px 6px', cursor: 'pointer', fontSize: 14,
+                   background: which === id ? S.red : (S.isDark ? S.card : S.chip), color: which === id ? '#fff' : S.text,
+                   boxShadow: which === id ? '0 4px 12px rgba(240,23,75,0.35)' : 'none' }}>{text}</button>
+        ))}
+      </div>
+      {list === null && <p style={{ padding: '0 14px', color: S.muted }}>{tr('Cargando…')}</p>}
+      {list?.length === 0 && <p style={{ padding: '0 14px', color: S.muted, fontSize: 14 }}>{which === 'live' ? tr('Ahora mismo no hay nadie en directo') : tr('Todavía no hay grabaciones')}</p>}
       <Grid>
-        {(live || []).map(d => (
-          <VideoTile key={d.id} S={S} title={d.title} meta={d.creatorName} badgeText={tr('EN VIVO')} locked={d.locked}
-                     avatar={{ name: d.creatorName }} onClick={() => watch(d)} />
+        {which === 'live' && (live || []).map(d => (
+          <GalleryTile key={d.id} S={S} live thumb={d.creatorAvatar} badge={tr('EN VIVO')} viewers={d.viewers} locked={d.locked}
+                       avatar={liveAvatar(d)} name={d.creatorName} sub={d.title} onClick={() => watch(d)}
+                       onFollow={canFollow(d.creatorId, d.creatorFollowed) ? () => follow(d.creatorId, d.creatorName) : null} />
+        ))}
+        {which === 'recs' && (recs || []).map((r, i) => (
+          <GalleryTile key={r.id} S={S} thumb={r.poster} duration={r.duration} locked={r.locked}
+                       avatar={{ name: r.ownerName, avatar: r.ownerAvatar }} name={r.ownerName} sub={r.title} onClick={() => setPlayer(i)}
+                       onFollow={canFollow(r.ownerId, r.ownerFollowed) ? () => follow(r.ownerId, r.ownerName) : null} />
         ))}
       </Grid>
-      <SectionHead S={S} icon="play" title={tr('Grabaciones de directos')}
-        right={<Segmented S={S} small value={scope} options={SCOPES} onChange={setScope} />} />
-      <Grid>
-        {shown.map((r) => (
-          <VideoTile key={r.id} S={S} thumb={r.poster} duration={r.duration} title={r.title} meta={`${r.ownerName} · ${recMeta(r)}`} locked={r.locked}
-                     onClick={() => setFeed({ list: shown, index: shown.indexOf(r) })} />
-        ))}
-      </Grid>
-      {recs && !shown.length && <p style={{ padding: '0 14px', color: S.muted, fontSize: 14 }}>{scope === 'public' ? tr('Todavía no hay grabaciones públicas') : tr('Tus contactos no tienen grabaciones')}</p>}
       <div style={{ padding: 20, textAlign: 'center' }}>
         <button onClick={onGoDirecto} style={{ ...chip(S, true), padding: '11px 22px', fontSize: 14 }}>🔴 {tr('Ir a Directo (emitir y mis grabaciones)')}</button>
       </div>
-      {feed && <RecordingFeed recordings={feed.list} startIndex={feed.index} onClose={() => setFeed(null)}
-        onOpenChannel={(id) => { setFeed(null); onOpenChannel(id); }} onChanged={(r) => setRecs(l => l.map(x => (x.id === r.id ? r : x)))} />}
+      {player != null && recs && <RecordingPlayer S={S} list={recs} index={player} lives={live || []} toast={toast} onClose={() => setPlayer(null)}
+        onOpenChannel={(id) => { setPlayer(null); onOpenChannel(id); }} onOpenLive={(d) => { setPlayer(null); watch(d); }}
+        onChanged={(r) => setRecs(l => l.map(x => (x.id === r.id ? { ...x, ...r } : x)))} />}
       {paying && <PaySheet kind="directo" id={paying.id} price={paying.price} title={paying.title} ownerName={paying.creatorName}
         onClose={() => setPaying(null)} onUnlocked={() => { const d = paying; setPaying(null); onOpenLive(d.id); }} />}
     </>
+  );
+}
+
+/** Tarjeta de la galería: miniatura (EN VIVO y 👁, o duración) con la foto de quien emite; debajo nombre, título y Seguir */
+function GalleryTile({ S, live, thumb, badge, viewers, duration, locked, avatar, name, sub, onClick, onFollow }) {
+  return (
+    <div style={{ minWidth: 0 }}>
+      <div onClick={onClick} style={{ position: 'relative', aspectRatio: '16 / 11', borderRadius: 12, overflow: 'hidden', cursor: 'pointer',
+                                       background: live ? 'linear-gradient(135deg,#7A1030,#F0174B 55%,#FF8A3D)' : '#000' }}>
+        {thumb && <img src={thumb} alt="" loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block',
+                                                                  filter: locked ? 'blur(6px)' : live ? 'blur(2px) brightness(0.85)' : 'none', transform: live ? 'scale(1.08)' : 'none' }} />}
+        {badge && <span style={{ position: 'absolute', left: 6, top: 6, background: RED, color: '#fff', fontSize: 11.5, fontWeight: 600, padding: '3px 7px', borderRadius: 6 }}>{badge}</span>}
+        {viewers != null && <span style={{ position: 'absolute', right: 6, top: 6, background: 'rgba(0,0,0,0.6)', color: '#fff', fontSize: 11.5, padding: '3px 7px', borderRadius: 6,
+                                           display: 'flex', alignItems: 'center', gap: 3 }}><Icon name="eye" size={13} />{api.compact(viewers)}</span>}
+        {duration ? <span style={{ position: 'absolute', right: 6, bottom: 6, background: 'rgba(0,0,0,0.7)', color: '#fff', fontSize: 11.5, padding: '2px 6px', borderRadius: 5 }}>{formatDuration(duration)}</span> : null}
+        {locked && <span style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name="lock" size={26} color="#fff" /></span>}
+        <span style={{ position: 'absolute', left: 6, bottom: 6, border: '1.5px solid #fff', borderRadius: '50%', display: 'flex' }}><ChannelAvatar author={avatar} size={26} /></span>
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6 }}>
+        <div onClick={onClick} style={{ flex: 1, minWidth: 0, cursor: 'pointer' }}>
+          <p style={{ margin: 0, fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{name}</p>
+          <p style={{ margin: 0, fontSize: 12, color: S.sub, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{sub}</p>
+        </div>
+        {onFollow && <button onClick={onFollow} style={{ background: RED, color: '#fff', border: 'none', borderRadius: 999, padding: '5px 11px', fontSize: 12, fontWeight: 600, cursor: 'pointer', flexShrink: 0 }}>{tr('Seguir')}</button>}
+      </div>
+    </div>
   );
 }
 
@@ -311,8 +394,8 @@ const Grid = ({ children }) => (
   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '14px 10px', padding: '0 14px' }}>{children}</div>
 );
 
-/** Explorar: categorías, en vivo, grabaciones, vídeos y fotos */
-function ExploreView({ S, toast, onOpenChannel, onOpenLive, onOpenPost, onOpenVideo, onSeeDirectos }) {
+/** Explorar: categorías, en vivo, grabaciones, vídeos y fotos (3 por fila, cada sección con Público / Privado) */
+function ExploreView({ S, toast, onOpenChannel, onOpenLive, onOpenPost, onOpenVideo, onSeeDirectos, onMenu }) {
   const [category, setCategory] = useState('');
   const [live, setLive] = useState([]);
   const [recs, setRecs] = useState([]);
@@ -323,6 +406,8 @@ function ExploreView({ S, toast, onOpenChannel, onOpenLive, onOpenPost, onOpenVi
   const [photos, setPhotos] = useState(null);
   const [feed, setFeed] = useState(null);
   const [all, setAll] = useState(null);         // { type, scope } cuadrícula completa
+  const [cats, setCats] = useState(false);      // todas las categorías
+  const [menu, setMenu] = useState(null);       // ⋮ de un directo o una grabación
   useEffect(() => {
     listDirectos().then(l => setLive(l.filter(d => d.status === 'live'))).catch(() => {});
     listRecordings().then(d => setRecs(d.recordings || [])).catch(() => {});
@@ -330,56 +415,70 @@ function ExploreView({ S, toast, onOpenChannel, onOpenLive, onOpenPost, onOpenVi
   useEffect(() => { api.explore({ scope: vidScope, category }).then(d => setVideos(d)).catch(e => toast(e.message)); }, [vidScope, category, toast]);
   useEffect(() => { api.explore({ scope: photoScope, category }).then(d => setPhotos(d)).catch(() => {}); }, [photoScope, category]);
   const shownRecs = recs.filter(r => (recScope === 'public' ? r.visibility === 'public' : r.visibility !== 'public'));
-  const W = 'min(44vw, 210px)';
+  const none = <p style={{ padding: '0 14px', margin: 0, color: S.muted, fontSize: 14 }}>{tr('Nada por aquí todavía')}</p>;
   return (
     <div>
-      <SectionHead S={S} icon="grid" title={tr('Categorías')} />
+      <SectionHead S={S} icon="grid" iconColor={S.red} title={tr('Categorías')} onAll={() => setCats(true)} />
       <Row>
-        <button onClick={() => setCategory('')} style={chip(S, !category)}>▦ {tr('Todas')}</button>
-        {api.CATEGORIES.map(c => <button key={c.id} onClick={() => setCategory(c.id === category ? '' : c.id)} style={chip(S, category === c.id)}>{c.icon} {c.label}</button>)}
+        <button onClick={() => setCategory('')} style={catChip(S, !category)}><Icon name="grid" size={13} />{tr('Todas')}</button>
+        {api.CATEGORIES.map(c => <button key={c.id} onClick={() => setCategory(c.id === category ? '' : c.id)} style={catChip(S, category === c.id)}>{c.icon} {c.label}</button>)}
       </Row>
 
-      <SectionHead S={S} icon="live" title={tr('En vivo ahora')} onAll={onSeeDirectos} />
+      <SectionHead S={S} icon="live" iconColor={S.red} title={tr('En vivo ahora')} onAll={onSeeDirectos} />
       {!live.length && <p style={{ padding: '0 14px', margin: 0, color: S.muted, fontSize: 14 }}>{tr('Ahora mismo no hay nadie en directo')}</p>}
       <Row>
         {live.map(d => (
-          <VideoTile key={d.id} S={S} width={W} title={d.title} meta={liveMeta(d)} badgeText={tr('EN VIVO')} locked={d.locked}
-                     avatar={{ name: d.creatorName }} onClick={() => (d.locked ? onSeeDirectos() : onOpenLive(d.id))} />
+          <VideoTile key={d.id} S={S} width={W3} title={d.title} badgeText={tr('EN VIVO')} locked={d.locked} viewers={d.viewers}
+                     avatar={liveAvatar(d)} onClick={() => (d.locked ? onSeeDirectos() : onOpenLive(d.id))} onMore={() => setMenu(liveItem(d))} />
         ))}
       </Row>
 
-      <SectionHead S={S} icon="play" title={tr('Grabaciones de directos')} onAll={onSeeDirectos}
+      <SectionHead S={S} icon="playCircle" title={tr('Grabaciones de directos')} onAll={onSeeDirectos}
         right={<Segmented S={S} small value={recScope} options={SCOPES} onChange={setRecScope} />} />
-      {!shownRecs.length && <p style={{ padding: '0 14px', margin: 0, color: S.muted, fontSize: 14 }}>{tr('Nada por aquí todavía')}</p>}
+      {!shownRecs.length && none}
       <Row>
         {shownRecs.slice(0, 12).map(r => (
-          <VideoTile key={r.id} S={S} width={W} thumb={r.poster} duration={r.duration} title={r.title} meta={recMeta(r)} locked={r.locked}
-                     onClick={() => setFeed({ list: shownRecs, index: shownRecs.indexOf(r) })} />
+          <VideoTile key={r.id} S={S} width={W3} thumb={r.poster} duration={r.duration} title={r.title} meta={recMeta(r)} locked={r.locked}
+                     onClick={() => setFeed({ list: shownRecs, index: shownRecs.indexOf(r) })} onMore={() => setMenu(recItem(r))} />
         ))}
       </Row>
 
-      <SectionHead S={S} icon="play" title={tr('Vídeos recientes')} onAll={() => setAll({ type: 'video', scope: vidScope })}
+      <SectionHead S={S} icon="playCircle" title={tr('Vídeos recientes')} onAll={() => setAll({ type: 'video', scope: vidScope })}
         right={<Segmented S={S} small value={vidScope} options={SCOPES} onChange={setVidScope} />} />
-      {videos && !videos.videos.length && <p style={{ padding: '0 14px', margin: 0, color: S.muted, fontSize: 14 }}>{tr('Nada por aquí todavía')}</p>}
+      {videos && !videos.videos.length && none}
       <Row>
         {(videos?.videos || []).map(p => (
-          <VideoTile key={p.id} S={S} width={W} thumb={p.media[0].thumb} duration={p.media[0].duration} title={postTitle(p) || videos.authors[p.userId]?.name}
-                     meta={postMeta(p)} onClick={() => onOpenVideo(p, videos.videos, videos.authors)} />
+          <VideoTile key={p.id} S={S} width={W3} thumb={p.media[0].thumb} duration={p.media[0].duration} title={postTitle(p) || videos.authors[p.userId]?.name}
+                     meta={postMeta(p)} onClick={() => onOpenVideo(p, videos.videos, videos.authors)} onMore={() => onMenu(p, videos.authors)} />
         ))}
       </Row>
 
-      <SectionHead S={S} icon="image" title={tr('Fotos recientes')} onAll={() => setAll({ type: 'photo', scope: photoScope })}
+      <SectionHead S={S} icon="image" iconColor={S.red} title={tr('Fotos recientes')} onAll={() => setAll({ type: 'photo', scope: photoScope })}
         right={<Segmented S={S} small value={photoScope} options={SCOPES} onChange={setPhotoScope} />} />
-      {photos && !photos.photos.length && <p style={{ padding: '0 14px', margin: 0, color: S.muted, fontSize: 14 }}>{tr('Nada por aquí todavía')}</p>}
+      {photos && !photos.photos.length && none}
       <Row>
-        {(photos?.photos || []).map(p => <PhotoTile key={p.id} S={S} post={p} width="min(30vw, 150px)" onClick={() => onOpenPost(p, photos.authors)} />)}
+        {(photos?.photos || []).map(p => <PhotoTile key={p.id} S={S} post={p} width={W3} ratio="16 / 10" onClick={() => onOpenPost(p, photos.authors)} />)}
       </Row>
       <div style={{ height: 20 }} />
 
-      {feed && <RecordingFeed recordings={feed.list} startIndex={feed.index} onClose={() => setFeed(null)}
-        onOpenChannel={(id) => { setFeed(null); onOpenChannel(id); }} onChanged={(r) => setRecs(l => l.map(x => (x.id === r.id ? r : x)))} />}
+      {feed && <RecordingPlayer S={S} list={feed.list} index={feed.index} lives={live} toast={toast} onClose={() => setFeed(null)}
+        onOpenChannel={(id) => { setFeed(null); onOpenChannel(id); }} onOpenLive={(d) => { setFeed(null); d.locked ? onSeeDirectos() : onOpenLive(d.id); }}
+        onChanged={(r) => setRecs(l => l.map(x => (x.id === r.id ? { ...x, ...r } : x)))} />}
       {all && <AllGrid S={S} toast={toast} type={all.type} scope={all.scope} category={category} onClose={() => setAll(null)}
         onOpenPost={onOpenPost} onOpenVideo={onOpenVideo} />}
+      {menu && <TileMenu S={S} item={menu} toast={toast} onClose={() => setMenu(null)} onOpenChannel={onOpenChannel} />}
+      {cats && (
+        <Sheet S={S} onClose={() => setCats(false)} title={tr('Todas las categorías')}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10, padding: 16 }}>
+            {[{ id: '', label: tr('Todas'), icon: '▦' }, ...api.CATEGORIES].map(c => (
+              <button key={c.id || 'all'} onClick={() => { setCategory(c.id); setCats(false); }}
+                      style={{ ...catChip(S, category === c.id), padding: '12px 14px', fontSize: 14.5, justifyContent: 'flex-start', borderRadius: 14 }}>
+                <span style={{ fontSize: 18 }}>{c.icon}</span>{c.label}
+              </button>
+            ))}
+          </div>
+        </Sheet>
+      )}
     </div>
   );
 }

@@ -1994,6 +1994,11 @@ function deleteAccount(userId) {
   callLogStore.delete(userId);
   for (const [id, d] of [...directoStore]) if (d.creatorId === userId) directoStore.delete(id);
   for (const r of [...liveRecStore.values()]) if (r.ownerId === userId) deleteLiveRecording(r);
+  for (const r of liveRecStore.values()) {
+    if (r.likedBy?.includes(userId)) r.likedBy = r.likedBy.filter(x => x !== userId);
+    if (r.recComments?.some(c => c.userId === userId)) r.recComments = r.recComments.filter(c => c.userId !== userId);
+  }
+  saveLiveRecs();
   livePay.forgetUser(userId);
   for (const [id, r] of [...karaokeRecStore]) {
     if (r.userId !== userId) continue;
@@ -2539,13 +2544,32 @@ router.get('/directos/permissions', (req, res) => {
 });
 
 /** GET /directos?userId= — directos que puede ver el usuario */
-router.get('/directos', (req, res) => {
+router.get('/directos', async (req, res) => {
   const viewerId = authUser(req, res, req.query.userId);
   if (!viewerId) return;
+  const counts = await liveViewerCounts();
   const list = [...directoStore.values()].filter(d => canSeeDirecto(d, viewerId))
-    .sort((a, b) => b.createdAt - a.createdAt).map(d => directoFor(d, viewerId));
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .map(d => ({ ...directoFor(d, viewerId), creatorAvatar: avatarFor(findUserById(d.creatorId), viewerId),
+                 creatorFollowed: social.isFollowing(viewerId, d.creatorId),
+                 ...(d.status === 'live' && counts ? { viewers: counts[d.id] || 0 } : {}) }));
   return res.json({ directos: list });
 });
+
+/** Espectadores de cada directo en marcha, según el servidor RTC (se recuerda 5 s; null si no se puede saber) */
+let liveViewersCache = { at: 0, data: null };
+async function liveViewerCounts() {
+  const url = process.env.RTC_INTERNAL_URL, secret = process.env.RTC_SECRET;
+  if (!url || !secret) return null;
+  if (Date.now() - liveViewersCache.at < 5000) return liveViewersCache.data;
+  let data = null;
+  try {
+    const r = await fetch(`${url}/rtc/internal/lives/viewers`, { headers: { 'x-internal-secret': secret }, signal: AbortSignal.timeout(1500) });
+    if (r.ok) data = (await r.json()).viewers || {};
+  } catch { /* sin datos: la lista sale igual, sin el contador */ }
+  liveViewersCache = { at: Date.now(), data };
+  return data;
+}
 
 /** POST /directos — { userId, title, description, scheduledAt, visibility, contacts, price } (Bearer) */
 router.post('/directos', (req, res) => {
@@ -2649,8 +2673,11 @@ const canWatchRecording = (r, viewerId) => canSeeRecording(r, viewerId)
 function recordingFor(r, viewerId) {
   const owner = findUserById(r.ownerId);
   const watch = canWatchRecording(r, viewerId);
-  const out = { ...r, url: watch ? signedFileUrl(r.file) : null, poster: r.poster ? signedFileUrl(r.poster) : null,
-                price: recordingPrice(r), locked: !watch, ownerName: owner?.name || 'OldFace', ownerAvatar: avatarFor(owner, viewerId) };
+  const { likedBy = [], recComments = [], ...rest } = r;
+  const out = { ...rest, url: watch ? signedFileUrl(r.file) : null, poster: r.poster ? signedFileUrl(r.poster) : null,
+                price: recordingPrice(r), locked: !watch, ownerName: owner?.name || 'OldFace', ownerAvatar: avatarFor(owner, viewerId),
+                likes: likedBy.length, liked: likedBy.includes(viewerId), comments: recComments.length,
+                ownerFollowed: social.isFollowing(viewerId, r.ownerId) };
   delete out.file;
   if (r.ownerId !== viewerId) out.contacts = [];
   return out;
@@ -2732,6 +2759,64 @@ router.post('/directos/recordings/:id/view', (req, res) => {
   if (!r || !canWatchRecording(r, viewerId)) return res.status(404).json({ error: 'Grabación no encontrada' });
   if (viewerId !== r.ownerId) { r.views = (r.views || 0) + 1; saveLiveRecs(); }
   res.json({ views: r.views || 0 });
+});
+
+// ── Me gusta y comentarios de las grabaciones (2026-12-02): solo quien puede VERLA (si es de pago, con pase) ──
+const MAX_REC_COMMENTS = 2000;
+function recLike(req, res, on) {
+  const uid = authUser(req, res, req.body?.userId || req.query.userId);
+  if (!uid) return;
+  const r = liveRecStore.get(req.params.id);
+  if (!r || !canWatchRecording(r, uid)) return res.status(404).json({ error: 'Grabación no encontrada' });
+  const list = r.likedBy || [];
+  const has = list.includes(uid);
+  if (on && !has) { r.likedBy = [...list, uid]; saveLiveRecs(); }
+  else if (!on && has) { r.likedBy = list.filter(x => x !== uid); saveLiveRecs(); }
+  res.json({ liked: on, likes: (r.likedBy || []).length });
+}
+/** POST /directos/recordings/:id/like y DELETE — me gusta / quitarlo */
+router.post('/directos/recordings/:id/like', (req, res) => recLike(req, res, true));
+router.delete('/directos/recordings/:id/like', (req, res) => recLike(req, res, false));
+
+const recCommentFor = (c, r, viewerId) => {
+  const u = findUserById(c.userId);
+  return { id: c.id, text: c.text, createdAt: c.createdAt, author: { userId: c.userId, name: u?.name || 'OldFace', avatar: avatarFor(u, viewerId) },
+           mine: c.userId === viewerId, canDelete: c.userId === viewerId || r.ownerId === viewerId };
+};
+/** GET /directos/recordings/:id/comments — de más antiguo a más nuevo (sin los de quien me bloquea o bloqueo en Social) */
+router.get('/directos/recordings/:id/comments', (req, res) => {
+  const viewerId = authUser(req, res, req.query.userId);
+  if (!viewerId) return;
+  const r = liveRecStore.get(req.params.id);
+  if (!r || !canWatchRecording(r, viewerId)) return res.status(404).json({ error: 'Grabación no encontrada' });
+  const list = (r.recComments || []).filter(c => findUserById(c.userId) && !social.blockedEither(c.userId, viewerId));
+  res.json({ comments: list.slice(-300).map(c => recCommentFor(c, r, viewerId)), total: list.length });
+});
+/** POST /directos/recordings/:id/comments — { text } */
+router.post('/directos/recordings/:id/comments', (req, res) => {
+  const uid = authUser(req, res, req.body?.userId);
+  if (!uid) return;
+  const r = liveRecStore.get(req.params.id);
+  if (!r || !canWatchRecording(r, uid)) return res.status(404).json({ error: 'Grabación no encontrada' });
+  const text = cleanText(req.body?.text, 500);
+  if (!text) return res.status(400).json({ error: 'El comentario está vacío' });
+  const list = r.recComments || [];
+  if (list.length >= MAX_REC_COMMENTS) return res.status(429).json({ error: 'Esta grabación ya tiene demasiados comentarios' });
+  const c = { id: `lrc_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`, userId: uid, text, createdAt: Date.now() };
+  r.recComments = [...list, c];
+  saveLiveRecs();
+  res.status(201).json({ comment: recCommentFor(c, r, uid), comments: r.recComments.length });
+});
+/** DELETE /directos/recordings/:id/comments/:commentId — su autor o el dueño de la grabación */
+router.delete('/directos/recordings/:id/comments/:commentId', (req, res) => {
+  const uid = authUser(req, res, req.query.userId || req.body?.userId);
+  if (!uid) return;
+  const r = liveRecStore.get(req.params.id);
+  const c = r && (r.recComments || []).find(x => x.id === req.params.commentId);
+  if (!c || (c.userId !== uid && r.ownerId !== uid)) return res.status(404).json({ error: 'Comentario no encontrado' });
+  r.recComments = r.recComments.filter(x => x.id !== c.id);
+  saveLiveRecs();
+  res.json({ success: true, comments: r.recComments.length });
 });
 
 /** PUT /directos/recordings/:id — { userId, title, description, published, visibility, contacts } solo el dueño (Bearer) */

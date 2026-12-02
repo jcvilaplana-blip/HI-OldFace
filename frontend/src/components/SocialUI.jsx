@@ -7,7 +7,7 @@
  *   PostMenu              → opciones de una publicación (editar quién la ve, borrar, guardar, denunciar, bloquear)
  *   MediaViewer           → fotos a pantalla completa
  *   ReelsViewer           → vídeos verticales a pantalla completa (desliza arriba / abajo)
- *   CommentsSheet · ComposerSheet · NotificationsSheet · VideoTile · PhotoTile
+ *   CommentsSheet · NotificationsSheet · VideoTile · PhotoTile (Publicar: SocialComposer.jsx)
  *
  * El chat sigue con el azul de OldFace; Social y Directos usan el rojo (decidido 2026-11-10).
  */
@@ -21,9 +21,9 @@ import { tr } from '../i18n';
 
 export const RED = '#F0174B';
 const DARK_S = { isDark: true, bg: '#0B1424', surface: '#111C31', card: '#15213A', border: 'rgba(255,255,255,0.08)', text: '#F1F5F9',
-                 sub: '#A3B1C6', muted: '#6B7A90', chip: '#1A2742', red: RED, redSoft: 'rgba(240,23,75,0.16)', overlay: 'rgba(3,8,18,0.72)' };
-const LIGHT_S = { isDark: false, bg: '#F3F5FA', surface: '#FFFFFF', card: '#FFFFFF', border: '#E6EAF1', text: '#111827',
-                  sub: '#5B6474', muted: '#9AA3B2', chip: '#F1F3F8', red: RED, redSoft: '#FFE4EA', overlay: 'rgba(15,23,42,0.45)' };
+                 sub: '#A3B1C6', muted: '#6B7A90', chip: '#1A2742', time: '#8FB3E0', red: RED, redSoft: 'rgba(240,23,75,0.16)', overlay: 'rgba(3,8,18,0.72)' };
+const LIGHT_S = { isDark: false, bg: '#ECEFF5', surface: '#FFFFFF', card: '#FFFFFF', border: '#E6EAF1', text: '#111827',
+                  sub: '#5B6474', muted: '#9AA3B2', chip: '#F1F3F8', time: '#3E5A82', red: RED, redSoft: '#FFE4EA', overlay: 'rgba(15,23,42,0.45)' };
 export function useSocialTheme() {
   const { isDark } = useThemeStore();
   return isDark ? DARK_S : LIGHT_S;
@@ -56,6 +56,7 @@ const PATHS = {
   live: 'M12 14a2 2 0 100-4 2 2 0 000 4zM16.2 7.8a6 6 0 010 8.4M7.8 16.2a6 6 0 010-8.4M19.1 4.9a10 10 0 010 14.2M4.9 19.1a10 10 0 010-14.2',
   play: 'M7 4l13 8-13 8z',
   back: 'M15 19l-7-7 7-7',
+  chevron: 'M9 5l7 7-7 7',
   close: 'M18 6L6 18M6 6l12 12',
   globe: 'M12 22a10 10 0 100-20 10 10 0 000 20zM2 12h20M12 2a15 15 0 010 20M12 2a15 15 0 000 20',
   lock: 'M5 11h14v10H5zM8 11V7a4 4 0 018 0v4',
@@ -73,6 +74,18 @@ const PATHS = {
   send: 'M22 2L11 13M22 2l-7 20-4-9-9-4z',
   volume: 'M11 5L6 9H2v6h4l5 4zM15.5 8.5a5 5 0 010 7M19 5a10 10 0 010 14',
   mute: 'M11 5L6 9H2v6h4l5 4zM23 9l-6 6M17 9l6 6',
+  eye: 'M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8zM12 15a3 3 0 100-6 3 3 0 000 6z',
+  video: 'M23 7l-7 5 7 5zM1 5h15v14H1z',
+  playCircle: 'M12 22a10 10 0 100-20 10 10 0 000 20zM10 8l6 4-6 4z',
+  type: 'M4 7V4h16v3M9 20h6M12 4v16',
+  file: 'M14 3H6a2 2 0 00-2 2v14a2 2 0 002 2h12a2 2 0 002-2V9zM14 3v6h6M8 13h8M8 17h6',
+  info: 'M12 22a10 10 0 100-20 10 10 0 000 20zM12 16v-4M12 8h.01',
+  gear: 'M12 15a3 3 0 100-6 3 3 0 000 6zM19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z',
+  reelCam: 'M3 6a2 2 0 012-2h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2zM12 15.5a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM12 12h.01M7 4v2M17 4v2',
+  ring: 'M12 21a9 9 0 100-18 9 9 0 000 18z',
+  smile: 'M12 22a10 10 0 100-20 10 10 0 000 20zM8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01',
+  pin: 'M12 22s7-6.2 7-12a7 7 0 10-14 0c0 5.8 7 12 7 12zM12 12.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5z',
+  folder: 'M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z',
 };
 export function Icon({ name, size = 22, color = 'currentColor', fill = 'none', stroke = 2 }) {
   return (
@@ -148,33 +161,40 @@ export function useToast() {
 /** Público / Privado (rojo = elegido) */
 export function Segmented({ S, value, options, onChange, small = false }) {
   return (
-    <div style={{ display: 'inline-flex', background: S.chip, borderRadius: 999, padding: 3, flexShrink: 0 }}>
+    <div style={{ display: 'inline-flex', background: S.isDark ? S.surface : S.chip, border: `1px solid ${S.border}`, borderRadius: 999, padding: 2, flexShrink: 0 }}>
       {options.map(o => (
-        <button key={o.id} onClick={() => onChange(o.id)} style={{ border: 'none', cursor: 'pointer', borderRadius: 999, fontWeight: 700,
-                 padding: small ? '5px 12px' : '7px 16px', fontSize: small ? 12 : 13,
-                 background: value === o.id ? S.red : 'transparent', color: value === o.id ? '#fff' : S.sub,
-                 boxShadow: value === o.id ? '0 4px 12px rgba(240,23,75,0.35)' : 'none' }}>{o.label}</button>
+        <button key={o.id} onClick={() => onChange(o.id)} style={{ border: 'none', cursor: 'pointer', borderRadius: 999, fontWeight: 500,
+                 padding: small ? '4px 10px' : '7px 18px', fontSize: small ? 12 : 14,
+                 background: value === o.id ? S.red : 'transparent', color: value === o.id ? '#fff' : S.text,
+                 boxShadow: value === o.id ? '0 3px 10px rgba(240,23,75,0.35)' : 'none' }}>{o.label}</button>
       ))}
     </div>
   );
 }
 
-/** Barra inferior de Social: Explorar · Publicar · Mensajes · Mi canal */
-export function BottomBar({ S, active, onExplore, onPublish, onMessages, onChannel }) {
-  const item = (id, icon, label, onClick, logo) => (
-    <button key={id} onClick={onClick} style={{ flex: 1, background: 'none', border: 'none', cursor: 'pointer', display: 'flex', flexDirection: 'column',
-             alignItems: 'center', gap: 3, padding: '8px 0 6px', color: active === id ? S.red : S.sub, position: 'relative' }}>
-      {logo ? <img src="/logo-oldface.png" alt="" style={{ width: 26, height: 26, objectFit: 'contain' }} /> : <Icon name={icon} size={25} stroke={1.9} />}
-      <span style={{ fontSize: 11.5, fontWeight: active === id ? 800 : 600 }}>{label}</span>
-      {active === id && <span style={{ position: 'absolute', bottom: 0, width: 34, height: 3, borderRadius: 3, background: S.red }} />}
-    </button>
-  );
+/** Barra inferior de Social (igual en todas sus pantallas): Inicio · Explorar · Publicar · Mensajes · Mi canal */
+export function BottomBar({ S, active, onHome, onExplore, onPublish, onMessages, onChannel }) {
+  const item = (id, icon, label, onClick) => {
+    const on = active === id;
+    return (
+      <button key={id} onClick={onClick} aria-current={on ? 'page' : undefined} style={{ flex: 1, background: 'none', border: 'none', cursor: 'pointer', display: 'flex', flexDirection: 'column',
+               alignItems: 'center', gap: 3, padding: '8px 0 9px', position: 'relative', color: on ? S.red : S.text, minWidth: 0 }}>
+        {id === 'publish' && on
+          ? <span style={{ width: 30, height: 30, borderRadius: '50%', background: S.red, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 3px 10px rgba(240,23,75,0.4)' }}>
+              <Icon name="plus" size={20} stroke={2.6} /></span>
+          : <Icon name={icon} size={28} stroke={1.7} />}
+        <span style={{ fontSize: 13, fontWeight: on ? 600 : 400, whiteSpace: 'nowrap' }}>{label}</span>
+        {on && id !== 'publish' && <span style={{ position: 'absolute', bottom: 3, width: 54, height: 3, borderRadius: 3, background: S.red }} />}
+      </button>
+    );
+  };
   return (
     <div style={{ position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 60, background: S.surface, borderTop: `1px solid ${S.border}`,
                   display: 'flex', paddingBottom: 'env(safe-area-inset-bottom, 0px)', boxShadow: S.isDark ? 'none' : '0 -4px 16px rgba(15,23,42,0.05)' }}>
+      {item('home', 'home', tr('Inicio'), onHome)}
       {item('explore', 'compass', tr('Explorar'), onExplore)}
       {item('publish', 'plusCircle', tr('Publicar'), onPublish)}
-      {item('messages', null, tr('Mensajes'), onMessages, true)}
+      {item('messages', 'comment', tr('Mensajes'), onMessages)}
       {item('channel', 'user', tr('Mi canal'), onChannel)}
     </div>
   );
@@ -205,84 +225,100 @@ export function PostCard({ S, post, author, onOpenChannel, onOpenComments, onOpe
   const share = async () => {
     const r = await shareText(`${p.text ? `${postTitle(p)}\n` : ''}${SHARE_BASE}?post=${p.id}`);
     if (r === 'copied') toast?.(tr('Enlace copiado'));
+    if (r) api.share(p.id).then(d => update({ shares: d.shares })).catch(() => {});
   };
   const media = p.media || [];
   const video = media[0]?.type === 'video' ? media[0] : null;
+  const open = () => onOpenChannel?.(p.userId);
+  // Claro: tarjeta blanca redondeada · Oscuro: plana sobre el fondo con una línea entre publicaciones
+  const box = S.isDark
+    ? { background: 'transparent', borderBottom: `1px solid ${S.border}`, padding: '12px 0 2px' }
+    : { background: S.card, margin: '10px 8px', borderRadius: 18, boxShadow: '0 2px 12px rgba(15,23,42,0.07)', padding: '12px 0 2px', overflow: 'hidden' };
 
   return (
-    <article style={{ background: S.card, borderBottom: `1px solid ${S.border}`, paddingTop: 12 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '0 14px' }}>
-        <ChannelAvatar author={author} size={42} onClick={() => onOpenChannel?.(p.userId)} />
-        <div style={{ flex: 1, minWidth: 0, cursor: 'pointer' }} onClick={() => onOpenChannel?.(p.userId)}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-            <span style={{ fontWeight: 800, fontSize: 15, color: S.text, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{author?.name || 'OldFace'}</span>
-            {author?.verified && <Verified />}
-            <span style={{ fontSize: 12.5, color: S.red, whiteSpace: 'nowrap' }}>{api.ago(p.createdAt)}</span>
+    <article style={box}>
+      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, padding: '0 10px 0 12px' }}>
+        <ChannelAvatar author={author} size={46} onClick={open} />
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div onClick={open} style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, cursor: 'pointer', minHeight: 24 }}>
+            <span style={{ fontWeight: 800, fontSize: 16, color: S.text, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{author?.name || 'OldFace'}</span>
+            {author?.verified && <Verified size={17} />}
+            <span style={{ fontSize: 13, color: S.time, whiteSpace: 'nowrap', marginLeft: 4 }}>{api.ago(p.createdAt)}</span>
+            <span title={p.visibility === 'public' ? tr('Público') : tr('Solo mis contactos')} style={{ color: S.time, display: 'flex', flexShrink: 0 }}>
+              <Icon name={p.visibility === 'public' ? 'globe' : 'users'} size={12} />
+            </span>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4, color: S.muted, fontSize: 12 }}>
-            <Icon name={p.visibility === 'public' ? 'globe' : 'users'} size={12} />
-            <span>{p.visibility === 'public' ? tr('Público') : tr('Solo mis contactos')}</span>
-            {p.hiddenByAdmin && <span style={{ color: S.red, fontWeight: 700 }}>· {tr('Retirada por OldFace')}</span>}
-          </div>
+          {p.hiddenByAdmin && <p style={{ margin: '2px 0 0', color: S.red, fontWeight: 700, fontSize: 12 }}>{tr('Retirada por OldFace')}</p>}
+          {p.text && <p style={{ margin: '3px 0 0', color: S.text, fontSize: 14.5, lineHeight: 1.4, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{p.text}</p>}
+          {p.location && <p style={{ margin: '3px 0 0', color: S.time, fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 3 }}><Icon name="pin" size={13} />{p.location}</p>}
         </div>
-        <button onClick={() => onMenu?.(p)} aria-label={tr('Opciones')} style={{ background: 'none', border: 'none', color: S.sub, cursor: 'pointer', padding: 6 }}>
+        <button onClick={() => onMenu?.(p)} aria-label={tr('Opciones')} style={{ background: 'none', border: 'none', color: S.text, cursor: 'pointer', padding: '2px 4px' }}>
           <Icon name="dots" size={22} stroke={3} />
         </button>
       </div>
-      {p.text ? <p style={{ margin: '8px 14px 10px', color: S.text, fontSize: 14.5, lineHeight: 1.45, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{p.text}</p>
-        : <div style={{ height: 10 }} />}
+      <div style={{ height: 10 }} />
 
       {video && (
-        <div onClick={() => onOpenVideo?.(p)} style={{ position: 'relative', margin: '0 14px', borderRadius: 14, overflow: 'hidden', background: '#000', aspectRatio: '16 / 10', cursor: 'pointer' }}>
+        <div onClick={() => onOpenVideo?.(p)} style={{ position: 'relative', margin: '0 8px', borderRadius: 16, overflow: 'hidden', background: '#000', aspectRatio: '16 / 10', cursor: 'pointer' }}>
           {video.thumb ? <img src={video.thumb} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
             : <video src={video.url} preload="metadata" muted playsInline style={{ width: '100%', height: '100%', objectFit: 'cover' }} />}
           <span style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <span style={{ width: 62, height: 62, borderRadius: '50%', background: 'rgba(0,0,0,0.45)', border: '2px solid rgba(255,255,255,0.85)', display: 'flex', alignItems: 'center', justifyContent: 'center', paddingLeft: 4, boxSizing: 'border-box' }}>
+            <span style={{ width: 64, height: 64, borderRadius: '50%', background: 'rgba(0,0,0,0.35)', border: '2.5px solid rgba(255,255,255,0.9)', display: 'flex', alignItems: 'center', justifyContent: 'center', paddingLeft: 4, boxSizing: 'border-box' }}>
               <Icon name="play" size={26} color="#fff" fill="#fff" />
             </span>
           </span>
-          {video.duration ? <span style={badge({ left: 10, bottom: 10 })}>{formatDuration(video.duration)}</span> : null}
-          <span style={badge({ right: 10, bottom: 10 })}>{tr('{n} reproducciones', { n: api.compact(p.views) })}</span>
+          {video.duration ? <span style={badge({ left: 10, bottom: 10, fontSize: 15, padding: '5px 10px' })}>{formatDuration(video.duration)}</span> : null}
+          <span style={badge({ right: 10, bottom: 10, borderRadius: 999, padding: '6px 12px', fontSize: 12.5 })}>{tr('{n} reproducciones', { n: api.compact(p.views) })}</span>
         </div>
       )}
       {!video && media.length === 1 && (
         <img src={media[0].url} alt="" onClick={() => onOpenMedia?.(p, 0)} loading="lazy"
-             style={{ display: 'block', width: 'calc(100% - 28px)', margin: '0 14px', borderRadius: 14, maxHeight: '70vh', objectFit: 'cover', cursor: 'zoom-in', background: S.chip }} />
+             style={{ display: 'block', width: 'calc(100% - 16px)', margin: '0 8px', borderRadius: 16, maxHeight: '70vh', objectFit: 'cover', cursor: 'zoom-in', background: S.chip }} />
       )}
-      {!video && media.length > 1 && (
-        <div style={{ position: 'relative' }}>
-          <div ref={strip} onScroll={() => { const el = strip.current; if (el) setIndex(Math.round(el.scrollLeft / Math.max(1, el.clientWidth * 0.86))); }}
-               style={{ display: 'flex', gap: 6, overflowX: 'auto', scrollSnapType: 'x mandatory', padding: '0 14px', scrollbarWidth: 'none' }}>
+      {/* De 2 a 4 fotos: todas en una fila */}
+      {!video && media.length > 1 && media.length < 5 && (
+        <div style={{ display: 'grid', gridTemplateColumns: `repeat(${media.length}, minmax(0, 1fr))`, gap: 6, padding: '0 8px' }}>
+          {media.map((m, i) => (
+            <img key={i} src={m.thumb || m.url} alt="" loading="lazy" onClick={() => onOpenMedia?.(p, i)}
+                 style={{ width: '100%', height: { 2: 220, 3: 170, 4: 140 }[media.length], objectFit: 'cover', borderRadius: 12, cursor: 'zoom-in', background: S.chip, display: 'block' }} />
+          ))}
+        </div>
+      )}
+      {/* 5 fotos o más: carrusel a todo el ancho con el contador */}
+      {!video && media.length >= 5 && (
+        <div style={{ position: 'relative', margin: '0 8px', borderRadius: 16, overflow: 'hidden' }}>
+          <div ref={strip} onScroll={() => { const el = strip.current; if (el) setIndex(Math.round(el.scrollLeft / Math.max(1, el.clientWidth))); }}
+               style={{ display: 'flex', overflowX: 'auto', scrollSnapType: 'x mandatory', scrollbarWidth: 'none' }}>
             {media.map((m, i) => (
               <img key={i} src={m.url} alt="" loading="lazy" onClick={() => onOpenMedia?.(p, i)}
-                   style={{ flex: '0 0 86%', height: 300, objectFit: 'cover', borderRadius: 14, scrollSnapAlign: 'center', cursor: 'zoom-in', background: S.chip }} />
+                   style={{ flex: '0 0 100%', width: '100%', height: 'min(calc((100vw - 16px) * 9 / 16), 360px)', objectFit: 'cover', scrollSnapAlign: 'center', cursor: 'zoom-in', background: S.chip }} />
             ))}
           </div>
-          <span style={badge({ right: 24, top: 10 })}>{Math.min(index + 1, media.length)}/{media.length}</span>
+          <span style={badge({ right: 10, top: 10, borderRadius: 999, padding: '4px 11px', fontSize: 13 })}>{Math.min(index + 1, media.length)}/{media.length}</span>
         </div>
       )}
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 18, padding: '10px 14px 12px', color: S.text }}>
-        <button onClick={toggleLike} style={actionBtn(p.liked ? S.red : S.text)} aria-label={tr('Me gusta')}>
-          <Icon name="heart" size={24} fill={p.liked ? S.red : 'none'} color={p.liked ? S.red : S.text} />
+      <div style={{ display: 'flex', alignItems: 'center', gap: 26, padding: '12px 16px 12px', color: S.text }}>
+        <button onClick={toggleLike} style={actionBtn(S.text)} aria-label={tr('Me gusta')}>
+          <Icon name="heart" size={27} fill={p.liked ? S.red : 'none'} color={p.liked ? S.red : S.text} />
           <span>{api.compact(p.likes)}</span>
         </button>
         <button onClick={() => onOpenComments?.(p)} style={actionBtn(S.text)} aria-label={tr('Comentarios')}>
-          <Icon name="comment" size={23} /><span>{api.compact(p.comments)}</span>
+          <Icon name="comment" size={26} /><span>{api.compact(p.comments)}</span>
         </button>
         <button onClick={share} style={actionBtn(S.text)} aria-label={tr('Compartir')}>
-          <Icon name="share" size={23} />
+          <Icon name="share" size={26} /><span>{api.compact(p.shares || 0)}</span>
         </button>
         <span style={{ flex: 1 }} />
         <button onClick={toggleSave} style={actionBtn(p.saved ? S.red : S.text)} aria-label={tr('Guardar')}>
-          <Icon name="bookmark" size={23} fill={p.saved ? S.red : 'none'} color={p.saved ? S.red : S.text} />
+          <Icon name="bookmark" size={26} fill={p.saved ? S.red : 'none'} color={p.saved ? S.red : S.text} />
         </button>
       </div>
     </article>
   );
 }
 const badge = (pos) => ({ position: 'absolute', ...pos, background: 'rgba(0,0,0,0.6)', color: '#fff', fontSize: 12, fontWeight: 700, padding: '4px 9px', borderRadius: 8 });
-const actionBtn = (color) => ({ background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, color, fontSize: 14, fontWeight: 700, padding: 0 });
+const actionBtn = (color) => ({ background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, color, fontSize: 15, fontWeight: 600, padding: 0 });
 
 /** Opciones de una publicación (mías: quién la ve y borrar; de otros: canal, guardar, denunciar, bloquear) */
 export function PostMenu({ S, post, author, onClose, onChanged, onDeleted, onOpenChannel, onBlocked, toast }) {
@@ -302,6 +338,10 @@ export function PostMenu({ S, post, author, onClose, onChanged, onDeleted, onOpe
       {step === 'menu' && post.mine && <>
         {row(post.visibility === 'public' ? 'users' : 'globe', post.visibility === 'public' ? tr('Cambiar a: Solo mis contactos') : tr('Cambiar a: Público'),
           () => run(async () => { const r = await api.updatePost(post.id, { visibility: post.visibility === 'public' ? 'contacts' : 'public' }); onChanged?.(r.post); toast?.(tr('Guardado')); onClose(); }))}
+        {row('comment', post.allowComments === false ? tr('Permitir comentarios') : tr('Desactivar comentarios'),
+          () => run(async () => { const r = await api.updatePost(post.id, { allowComments: post.allowComments === false }); onChanged?.(r.post); toast?.(tr('Guardado')); onClose(); }))}
+        {row('user', post.inChannel === false ? tr('Mostrar en mi canal') : tr('Quitar de mi canal'),
+          () => run(async () => { const r = await api.updatePost(post.id, { inChannel: post.inChannel === false }); onChanged?.(r.post); toast?.(tr('Guardado')); onClose(); }))}
         {row('trash', tr('Eliminar publicación'), () => setStep('confirmDelete'), true)}
       </>}
       {step === 'menu' && !post.mine && <>
@@ -463,30 +503,32 @@ function Reel({ post, author, active, near, muted, onMuted, onOpenChannel, onOpe
   );
 }
 
-/** Comentarios de una publicación */
-export function CommentsSheet({ S, post, onClose, onCount, onOpenChannel, toast }) {
+/** Comentarios de una publicación (o de otra cosa con `source`: { list(id), add(id, text), remove(id, comment) }, p. ej. una grabación) */
+const POST_COMMENTS = { list: api.comments, add: api.addComment, remove: (_id, c) => api.deleteComment(c.id) };
+export function CommentsSheet({ S, post, onClose, onCount, onOpenChannel, toast, source = POST_COMMENTS }) {
   const [list, setList] = useState(null);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    api.comments(post.id).then(d => setList(d.comments)).catch(e => { setList([]); toast?.(e.message); });
+    source.list(post.id).then(d => setList(d.comments)).catch(e => { setList([]); toast?.(e.message); });
   }, [post.id]); // eslint-disable-line
   const send = async () => {
     const t = text.trim();
     if (!t || busy) return;
     setBusy(true);
-    try { const r = await api.addComment(post.id, t); setList(l => [...(l || []), r.comment]); setText(''); onCount?.(r.comments); }
+    try { const r = await source.add(post.id, t); setList(l => [...(l || []), r.comment]); setText(''); onCount?.(r.comments); }
     catch (e) { toast?.(e.message); }
     finally { setBusy(false); }
   };
   const remove = async (c) => {
-    try { await api.deleteComment(c.id); setList(l => { const n = l.filter(x => x.id !== c.id); onCount?.(n.length); return n; }); }
+    try { await source.remove(post.id, c); setList(l => { const n = l.filter(x => x.id !== c.id); onCount?.(n.length); return n; }); }
     catch (e) { toast?.(e.message); }
   };
   return (
     <Sheet S={S} onClose={onClose} title={tr('Comentarios')} full
-      footer={
-        <div style={{ display: 'flex', gap: 8, padding: '10px 12px', borderTop: `1px solid ${S.border}` }}>
+      footer={post.allowComments === false
+        ? <p style={{ margin: 0, padding: '14px 16px', borderTop: `1px solid ${S.border}`, color: S.muted, fontSize: 14, textAlign: 'center' }}>{tr('Los comentarios están desactivados')}</p>
+        : <div style={{ display: 'flex', gap: 8, padding: '10px 12px', borderTop: `1px solid ${S.border}` }}>
           <input value={text} onChange={e => setText(e.target.value)} onKeyDown={e => e.key === 'Enter' && send()} maxLength={500}
                  placeholder={tr('Escribe un comentario…')} style={{ flex: 1, minWidth: 0, padding: '12px 16px', borderRadius: 999, border: `1px solid ${S.border}`, background: S.chip, color: S.text, fontSize: 15, outline: 'none' }} />
           <button onClick={send} disabled={!text.trim() || busy} aria-label={tr('Enviar')} style={{ width: 46, height: 46, flexShrink: 0, borderRadius: '50%', border: 'none', background: S.red, color: '#fff', cursor: 'pointer', opacity: text.trim() ? 1 : 0.5, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -514,99 +556,6 @@ export function CommentsSheet({ S, post, onClose, onCount, onOpenChannel, toast 
   );
 }
 
-/** Publicar: fotos (hasta 10) o un vídeo, texto, categoría y quién lo ve */
-export function ComposerSheet({ S, onClose, onPosted, toast }) {
-  const [files, setFiles] = useState([]);       // [{ file, url, type }]
-  const [text, setText] = useState('');
-  const [category, setCategory] = useState('otros');
-  const [visibility, setVisibility] = useState('public');
-  const [progress, setProgress] = useState('');
-  const input = useRef(null);
-  const filesRef = useRef(files);
-  filesRef.current = files;
-  useEffect(() => () => filesRef.current.forEach(f => URL.revokeObjectURL(f.url)), []);
-  const pick = (e) => {
-    const chosen = [...(e.target.files || [])];
-    e.target.value = '';
-    if (!chosen.length) return;
-    const video = chosen.find(f => f.type.startsWith('video/'));
-    if (video) {
-      files.forEach(f => URL.revokeObjectURL(f.url));
-      if (chosen.length > 1 || files.length) toast?.(tr('Un vídeo va solo en su publicación'));
-      setFiles([{ file: video, url: URL.createObjectURL(video), type: 'video' }]);
-      return;
-    }
-    const base = files[0]?.type === 'video' ? [] : files;
-    if (files[0]?.type === 'video') URL.revokeObjectURL(files[0].url);
-    const imgs = chosen.filter(f => f.type.startsWith('image/')).slice(0, 10 - base.length);
-    if (base.length + chosen.length > 10) toast?.(tr('Máximo 10 fotos por publicación'));
-    setFiles([...base, ...imgs.map(f => ({ file: f, url: URL.createObjectURL(f), type: 'image' }))]);
-  };
-  const removeAt = (i) => { URL.revokeObjectURL(files[i].url); setFiles(l => l.filter((_, k) => k !== i)); };
-  const publish = async () => {
-    if (progress || (!text.trim() && !files.length)) return;
-    try {
-      const urls = [];
-      for (let i = 0; i < files.length; i++) {
-        setProgress(files.length > 1 ? tr('Subiendo {i} de {n}…', { i: i + 1, n: files.length }) : tr('Subiendo…'));
-        urls.push(await api.uploadMedia(files[i].file));
-      }
-      setProgress(tr('Publicando…'));
-      const r = await api.createPost({ text: text.trim(), media: urls, category, visibility });
-      onPosted?.(r.post, r.authors);
-      toast?.(tr('¡Publicado!'));
-      onClose();
-    } catch (e) { toast?.(e.message); setProgress(''); }
-  };
-  return (
-    <Sheet S={S} onClose={() => !progress && onClose()} title={tr('Nueva publicación')} full
-      footer={<div style={{ padding: 12, borderTop: `1px solid ${S.border}` }}>
-        <PrimaryBtn S={S} onClick={publish} disabled={!!progress || (!text.trim() && !files.length)}>{progress || tr('Publicar')}</PrimaryBtn>
-      </div>}>
-      <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 16 }}>
-        <textarea value={text} onChange={e => setText(e.target.value)} maxLength={2200} rows={4} placeholder={tr('¿Qué quieres compartir?')}
-                  style={{ width: '100%', boxSizing: 'border-box', resize: 'none', border: `1px solid ${S.border}`, borderRadius: 14, padding: 14, fontSize: 15, background: S.chip, color: S.text, outline: 'none', fontFamily: 'inherit' }} />
-        <div style={{ display: 'flex', gap: 8, overflowX: 'auto', scrollbarWidth: 'none' }}>
-          <button onClick={() => input.current?.click()} style={{ flex: '0 0 96px', height: 96, borderRadius: 14, border: `2px dashed ${S.red}`, background: S.redSoft, color: S.red,
-                   display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, cursor: 'pointer', fontWeight: 700, fontSize: 12 }}>
-            <Icon name="image" size={26} />{tr('Fotos o vídeo')}
-          </button>
-          {files.map((f, i) => (
-            <div key={f.url} style={{ position: 'relative', flex: '0 0 96px', height: 96 }}>
-              {f.type === 'video' ? <video src={f.url} muted playsInline style={{ width: 96, height: 96, objectFit: 'cover', borderRadius: 14, background: '#000' }} />
-                : <img src={f.url} alt="" style={{ width: 96, height: 96, objectFit: 'cover', borderRadius: 14 }} />}
-              <button onClick={() => removeAt(i)} aria-label={tr('Quitar')} style={{ position: 'absolute', top: 4, right: 4, width: 24, height: 24, borderRadius: '50%', border: 'none', background: 'rgba(0,0,0,0.6)', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <Icon name="close" size={14} color="#fff" />
-              </button>
-            </div>
-          ))}
-        </div>
-        <input ref={input} type="file" accept="image/*,video/*" multiple hidden onChange={pick} />
-        <div>
-          <p style={label(S)}>{tr('Quién lo ve')}</p>
-          <div style={{ display: 'flex', gap: 8 }}>
-            {[['public', 'globe', tr('Público'), tr('Cualquier usuario de OldFace')], ['contacts', 'users', tr('Solo mis contactos'), tr('Tu agenda en OldFace')]].map(([id, icon, t, sub]) => (
-              <button key={id} onClick={() => setVisibility(id)} style={{ flex: 1, textAlign: 'left', padding: 12, borderRadius: 14, cursor: 'pointer',
-                       border: `2px solid ${visibility === id ? S.red : S.border}`, background: visibility === id ? S.redSoft : 'transparent', color: S.text }}>
-                <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 800, fontSize: 14, color: visibility === id ? S.red : S.text }}><Icon name={icon} size={17} />{t}</span>
-                <span style={{ display: 'block', fontSize: 12, color: S.sub, marginTop: 3 }}>{sub}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-        <div>
-          <p style={label(S)}>{tr('Categoría')}</p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-            {api.CATEGORIES.map(c => (
-              <button key={c.id} onClick={() => setCategory(c.id)} style={chip(S, category === c.id)}>{c.icon} {c.label}</button>
-            ))}
-          </div>
-        </div>
-      </div>
-    </Sheet>
-  );
-}
-const label = (S) => ({ margin: '0 0 8px', fontSize: 12, fontWeight: 800, letterSpacing: 0.5, color: S.sub, textTransform: 'uppercase' });
 export const chip = (S, on) => ({ border: on ? '1px solid transparent' : `1px solid ${S.border}`, background: on ? S.red : S.surface, color: on ? '#fff' : S.text, borderRadius: 999,
                                   padding: '7px 13px', fontSize: 13, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0,
                                   boxShadow: on ? '0 4px 12px rgba(240,23,75,0.3)' : 'none' });
@@ -644,22 +593,37 @@ export function NotificationsSheet({ S, onClose, onOpenChannel, onOpenPost, onOp
   );
 }
 
-/** Miniatura de vídeo con duración, título y visitas (cuadrículas y filas de Explorar) */
-export function VideoTile({ S, thumb, duration, title, meta, onClick, width, badgeText, locked, avatar }) {
+/** Miniatura de vídeo con duración, título y visitas (cuadrículas y filas de Explorar).
+ *  viewers: 👁 espectadores de un directo · onMore: ⋮ junto al título (opciones) */
+export function VideoTile({ S, thumb, duration, title, meta, onClick, width, badgeText, locked, avatar, viewers, onMore }) {
+  const back = !thumb && avatar?.avatar;     // directo sin portada: su foto, difuminada
   return (
-    <div onClick={onClick} style={{ width, flexShrink: 0, cursor: 'pointer', minWidth: 0 }}>
-      <div style={{ position: 'relative', aspectRatio: '16 / 10', borderRadius: 12, overflow: 'hidden', background: S.chip }}>
-        {thumb ? <img src={thumb} alt="" loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', filter: locked ? 'blur(6px)' : 'none' }} />
-          : <span style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: S.muted }}><Icon name="play" size={30} /></span>}
-        {badgeText && <span style={{ position: 'absolute', left: 8, top: 8, background: RED, color: '#fff', fontSize: 11, fontWeight: 800, padding: '3px 7px', borderRadius: 6 }}>{badgeText}</span>}
+    <div style={{ width, flexShrink: 0, minWidth: 0 }}>
+      <div onClick={onClick} style={{ position: 'relative', aspectRatio: '16 / 10', borderRadius: 12, overflow: 'hidden', cursor: 'pointer',
+                                       background: badgeText ? 'linear-gradient(135deg,#7A1030,#F0174B 55%,#FF8A3D)' : S.chip }}>
+        {(thumb || back) && <img src={thumb || back} alt="" loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block',
+                                       filter: locked ? 'blur(6px)' : back ? 'blur(2px) brightness(0.85)' : 'none', transform: back ? 'scale(1.08)' : 'none' }} />}
+        {!thumb && !back && !badgeText && <span style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: S.muted }}><Icon name="play" size={30} /></span>}
+        {badgeText && <span style={{ position: 'absolute', left: 6, top: 6, background: RED, color: '#fff', fontSize: 12, fontWeight: 600, padding: '3px 8px', borderRadius: 7 }}>{badgeText}</span>}
+        {viewers != null && <span style={{ position: 'absolute', right: 6, top: 6, background: 'rgba(0,0,0,0.6)', color: '#fff', fontSize: 12, fontWeight: 600, padding: '3px 8px',
+                                           borderRadius: 7, display: 'flex', alignItems: 'center', gap: 4 }}><Icon name="eye" size={14} />{api.compact(viewers)}</span>}
         {locked && <span style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name="lock" size={28} color="#fff" /></span>}
-        {avatar && <span style={{ position: 'absolute', left: 8, bottom: 8, display: 'flex', alignItems: 'center', gap: 6, color: '#fff', fontWeight: 800, fontSize: 13, textShadow: '0 1px 3px rgba(0,0,0,0.7)' }}>
-          <ChannelAvatar author={avatar} size={26} />{avatar.name}{avatar.verified && <Verified size={14} />}
+        {avatar && <span style={{ position: 'absolute', left: 6, bottom: 6, right: 6, display: 'flex', alignItems: 'center', gap: 5, color: '#fff', fontWeight: 600, fontSize: 13,
+                                  textShadow: '0 1px 3px rgba(0,0,0,0.8)', minWidth: 0 }}>
+          <span style={{ border: '1.5px solid #fff', borderRadius: '50%', display: 'flex', flexShrink: 0 }}><ChannelAvatar author={avatar} size={24} /></span>
+          <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{avatar.name}</span>{avatar.verified && <Verified size={14} />}
         </span>}
-        {duration ? <span style={{ position: 'absolute', right: 8, bottom: 8, background: 'rgba(0,0,0,0.7)', color: '#fff', fontSize: 12, fontWeight: 700, padding: '2px 7px', borderRadius: 6 }}>{formatDuration(duration)}</span> : null}
+        {duration ? <span style={{ position: 'absolute', right: 6, bottom: 6, background: 'rgba(0,0,0,0.7)', color: '#fff', fontSize: 12.5, fontWeight: 600, padding: '2px 7px', borderRadius: 6 }}>{formatDuration(duration)}</span> : null}
       </div>
-      <p style={{ margin: '7px 0 0', fontSize: 13.5, fontWeight: 700, color: S.text, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{title || tr('Vídeo')}</p>
-      {meta && <p style={{ margin: '2px 0 0', fontSize: 12, color: S.sub, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{meta}</p>}
+      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 2, marginTop: 6 }}>
+        <div onClick={onClick} style={{ flex: 1, minWidth: 0, cursor: 'pointer' }}>
+          <p style={{ margin: 0, fontSize: 13, fontWeight: 500, color: S.text, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{title || tr('Vídeo')}</p>
+          {meta && <p style={{ margin: '2px 0 0', fontSize: 12, color: S.time, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{meta}</p>}
+        </div>
+        {onMore && <button onClick={onMore} aria-label={tr('Opciones')} style={{ background: 'none', border: 'none', color: S.text, cursor: 'pointer', padding: '0 0 0 2px', flexShrink: 0, display: 'flex' }}>
+          <Icon name="dots" size={18} stroke={3} />
+        </button>}
+      </div>
     </div>
   );
 }
@@ -678,10 +642,10 @@ export function PostDetail({ S, detail, onClose, cardProps }) {
   );
 }
 
-export function PhotoTile({ S, post, onClick, width }) {
+export function PhotoTile({ S, post, onClick, width, ratio = '1 / 1' }) {
   const m = post.media[0];
   return (
-    <div onClick={onClick} style={{ width, flexShrink: 0, position: 'relative', aspectRatio: '1 / 1', borderRadius: 12, overflow: 'hidden', background: S.chip, cursor: 'pointer' }}>
+    <div onClick={onClick} style={{ width, flexShrink: 0, position: 'relative', aspectRatio: ratio, borderRadius: 12, overflow: 'hidden', background: S.chip, cursor: 'pointer' }}>
       <img src={m.thumb || m.url} alt="" loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
       {post.media.length > 1 && <span style={{ position: 'absolute', right: 6, top: 6 }}><Icon name="grid" size={16} color="#fff" /></span>}
     </div>

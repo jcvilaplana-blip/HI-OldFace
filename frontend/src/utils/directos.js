@@ -9,6 +9,7 @@
  *   saveRecording(id, campos)     → { title, description, published, visibility } (solo las mías)
  *   deleteRecording(id)
  *   countView(id)                 → una reproducción más
+ *   likeRecording(id, on) · recordingComments(id) · addRecordingComment(id, text) · deleteRecordingComment(id, commentId)
  *   payConfig() · startPay(kind, id) · confirmPay(paymentId) · redeemCode(kind, id, code)   → directos de pago
  *   listCodes(directoId) · createCodes(directoId, n) · deleteCode(directoId, code)        → códigos (solo el emisor)
  *   getEarnings() · requestWithdrawal({ amount, holder, iban })                         → ganancias del emisor
@@ -77,6 +78,27 @@ export function countView(id) {
   fetch(`${BACKEND}/directos/recordings/${encodeURIComponent(id)}/view`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId: me() }),
   }).catch(() => {});
+}
+
+// ── Me gusta y comentarios de las grabaciones ──
+const enc = encodeURIComponent;
+export async function likeRecording(id, on) {
+  return json(await fetch(`${BACKEND}/directos/recordings/${enc(id)}/like${on ? '' : `?${q({ userId: me() })}`}`, {
+    method: on ? 'POST' : 'DELETE', headers: await authHeaders(), body: on ? JSON.stringify({ userId: me() }) : undefined,
+  }));
+}
+export async function recordingComments(id) {
+  return json(await fetch(`${BACKEND}/directos/recordings/${enc(id)}/comments?${q({ userId: me() })}`, { headers: await authHeaders() }));
+}
+export async function addRecordingComment(id, text) {
+  return json(await fetch(`${BACKEND}/directos/recordings/${enc(id)}/comments`, {
+    method: 'POST', headers: await authHeaders(), body: JSON.stringify({ userId: me(), text }),
+  }));
+}
+export async function deleteRecordingComment(id, commentId) {
+  return json(await fetch(`${BACKEND}/directos/recordings/${enc(id)}/comments/${enc(commentId)}?${q({ userId: me() })}`, {
+    method: 'DELETE', headers: await authHeaders(),
+  }));
 }
 
 // ── Directos de pago ──

@@ -530,6 +530,11 @@ app.get('/rtc/internal/rooms/:roomId', internalAuth, (req, res) => {
   res.json({ exists: !!room, peers: room ? [...room.peers.values()].map(p => ({ userId: p.userId, name: p.name })) : [] });
 });
 
+/** Backend → RTC: espectadores de cada directo en marcha { liveId: n } (la API solo los enseña a quien puede ver el directo) */
+app.get('/rtc/internal/lives/viewers', internalAuth, (_req, res) => {
+  res.json({ viewers: Object.fromEntries([...lives.values()].map(l => [l.id, liveViewers(l)])) });
+});
+
 /** Backend → RTC: emitir un evento a un usuario. Header x-internal-secret. */
 app.post('/rtc/internal/emit', (req, res) => {
   const hdr = req.get('x-internal-secret') || '';

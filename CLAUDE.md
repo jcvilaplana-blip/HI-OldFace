@@ -41,7 +41,12 @@ los datos del propio usuario y propone acciones que el usuario confirma.
   `data/storage-manifest.json` restaura lo que falte. Se siguen sirviendo desde el servidor.
 - Social (decidido 2026-11-10): `frontend/backend/social/` (canales con foto/portada propias y públicas, seguir con
   campana, publicaciones de hasta 10 fotos o 1 vídeo, me gusta, comentarios, guardados, avisos, bloqueos, denuncias y
-  moderación en `/admin` → Social). Cada publicación, directo o grabación es "Público" (cualquier usuario con sesión) o
+  moderación en `/admin` → Social). Aspecto nuevo (2026-12-02, 5 pantallas de referencia): barra de 5 (Inicio · Explorar ·
+  Publicar · Mensajes · Mi canal), sin logo en las cabeceras; Publicar = `components/SocialComposer.jsx` (ubicación,
+  `allowComments`, `inChannel`, `reel`); Mi canal con filtros y "Administrar canal"; galería "Todos los directos" y
+  `components/SocialPlayer.jsx` (grabaciones con me gusta y comentarios: `/directos/recordings/:id/like|comments`);
+  espectadores de los directos en `GET /directos` (rtc-server `/rtc/internal/lives/viewers`); compartir cuenta (`/share`).
+  Cada publicación, directo o grabación es "Público" (cualquier usuario con sesión) o
   "Solo mis contactos"; un bloqueo de Social esconde también lo público del otro. Publicar: cualquiera; emitir directos:
   solo cuentas autorizadas. Datos `data/social_*.json` (tablas `social_*` en Supabase). Pruebas `test/social.test.mjs`.
 - Directos (decidido 2026-10-21, ampliado 2026-11-10 con "Público"): para el emisor y sus contactos o públicos; con precio, el contacto necesita un pase (tarjeta
