@@ -37,6 +37,7 @@ export function RecordingPlayer({ S, list, index = 0, lives = [], toast, onClose
   const [menu, setMenu] = useState(false);
   const [follow, setFollow] = useState({});        // ownerId → true (seguido en esta pantalla)
   const video = useRef(null);
+  const listRef = useRef(null);   // lista "Más directos" (lo único que se desplaza)
   const hideTimer = useRef(null);
   const counted = useRef(new Set());
   const r = items[idx];
@@ -185,7 +186,9 @@ export function RecordingPlayer({ S, list, index = 0, lives = [], toast, onClose
 
   // ── Vista normal: vídeo arriba y "Más directos" debajo ──
   return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 700, background: S.bg, color: S.text, overflowY: 'auto', paddingTop: 'var(--sat, 0px)' }}>
+    <div style={{ position: 'fixed', inset: 0, zIndex: 700, background: S.bg, color: S.text, overflow: 'hidden', paddingTop: 'var(--sat, 0px)', display: 'flex', flexDirection: 'column' }}>
+      {/* Arriba fijo (2026-12-03): cabecera, vídeo, canal y botones; solo se desplaza la lista de debajo */}
+      <div style={{ flexShrink: 0 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', background: S.surface }}>
         <button onClick={onClose} aria-label={tr('Atrás')} style={{ background: 'none', border: 'none', color: S.text, cursor: 'pointer', padding: 2, display: 'flex' }}><Icon name="back" size={24} /></button>
         <span style={{ flex: 1 }} />
@@ -216,16 +219,19 @@ export function RecordingPlayer({ S, list, index = 0, lives = [], toast, onClose
       </div>
 
       <p style={{ margin: '16px 14px 8px', fontSize: 17, fontWeight: 700 }}>{tr('Más directos')}</p>
+      </div>
+      <div ref={listRef} style={{ flex: 1, minHeight: 0, overflowY: 'auto', WebkitOverflowScrolling: 'touch', overscrollBehavior: 'contain' }}>
       {!lives.length && !others.length && <p style={{ margin: '0 14px', color: S.muted, fontSize: 14 }}>{tr('Ahora mismo no hay más directos')}</p>}
       {lives.map(d => (
         <ListRow key={`l${d.id}`} S={S} live onClick={() => onOpenLive?.(d)} badge={tr('EN VIVO')} viewers={d.viewers}
                  thumb={d.creatorAvatar} name={d.creatorName} sub={d.title} locked={d.locked} price={d.price} />
       ))}
       {others.map(({ x, i }) => (
-        <ListRow key={x.id} S={S} onClick={() => { setIdx(i); window.scrollTo?.(0, 0); }} thumb={x.poster} duration={x.duration} views={x.views}
+        <ListRow key={x.id} S={S} onClick={() => { setIdx(i); listRef.current?.scrollTo?.({ top: 0 }); }} thumb={x.poster} duration={x.duration} views={x.views}
                  name={x.ownerName} sub={x.title} locked={x.locked} price={x.price} />
       ))}
       <div style={{ height: 'calc(24px + env(safe-area-inset-bottom, 0px))' }} />
+      </div>
       {sheets}
     </div>
   );

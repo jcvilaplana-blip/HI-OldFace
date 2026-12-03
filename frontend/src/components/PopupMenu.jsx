@@ -148,11 +148,11 @@ const COMMUNICATION = ['calls', 'videocalls', 'chats', 'groups', 'contacts', 'ka
 // Apps que el administrador puede ocultar desde /admin (GET /app/features). Hasta saberlo se usa lo último que dijo
 // el servidor; la primera vez, ocultas (así no aparecen y desaparecen al abrir el menú).
 const BACKEND = import.meta.env.VITE_BACKEND_URL;
-const HIDEABLE = ['social', 'karaoke'];
+const HIDEABLE = ['social', 'karaoke', 'poll'];
 const FEATURES_KEY = 'oldface-features';
 function cachedFeatures() {
-  try { return { social: false, karaoke: false, ...JSON.parse(localStorage.getItem(FEATURES_KEY) || '{}') }; }
-  catch { return { social: false, karaoke: false }; }
+  try { return { social: false, karaoke: false, poll: false, ...JSON.parse(localStorage.getItem(FEATURES_KEY) || '{}') }; }
+  catch { return { social: false, karaoke: false, poll: false }; }
 }
 
 // ─── Componente principal ───────────────────────────────────────────────────

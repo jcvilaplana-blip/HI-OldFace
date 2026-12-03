@@ -144,6 +144,12 @@ try {
   check('explorar por categoría', ids((await call('GET', `/social/explore?userId=${C}&category=fitness`, null, as(C))).body.videos).join() === pVid.id);
   check('explorar privado (contactos) de Carlos: nada de Ana', (await call('GET', `/social/explore?userId=${C}&scope=contacts`, null, as(C))).body.photos.length === 0);
   check('explorar privado de Bea: sí la de contactos', ids((await call('GET', `/social/explore?userId=${B}&scope=contacts`, null, as(B))).body.photos).includes(pCon.id));
+  const expA = (await call('GET', `/social/explore?userId=${A}&scope=public`, null, as(A))).body;
+  check('explorar: Ana ve lo suyo público en Público', ids(expA.videos).includes(pVid.id) && ids(expA.photos).includes(pPub.id) && !ids(expA.photos).includes(pCon.id));
+  const expAc = (await call('GET', `/social/explore?userId=${A}&scope=contacts`, null, as(A))).body;
+  check('explorar: Ana ve lo suyo de contactos en Privado (y no lo público)', ids(expAc.photos).includes(pCon.id) && !ids(expAc.photos).includes(pPub.id));
+  const fy = await feed(B);
+  check('para ti: por fecha, lo más nuevo arriba', fy.every((p, i) => !i || fy[i - 1].createdAt >= p.createdAt) && fy[0].id === pB.id, ids(fy).join());
   check('buscar por texto', ids((await call('GET', `/social/search?userId=${C}&q=costa`, null, as(C))).body.posts).join() === pPub.id);
   check('buscar canal por @usuario', (await call('GET', `/social/search?userId=${C}&q=@ana`, null, as(C))).body.channels.some(c => c.userId === A));
   check('buscar no encuentra lo de contactos', !(await call('GET', `/social/search?userId=${C}&q=contactos`, null, as(C))).body.posts.length);

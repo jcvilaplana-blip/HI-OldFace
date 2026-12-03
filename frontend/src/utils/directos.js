@@ -52,6 +52,19 @@ export async function saveDirecto(id, fields) {
   }));
 }
 
+/** Mis contactos que pueden ver este directo (anfitrión; hoja Invitar) → [{ userId, name, avatar, invited }] */
+export async function invitableContacts(id) {
+  const d = await json(await fetch(`${BACKEND}/directos/${encodeURIComponent(id)}/invitable?userId=${encodeURIComponent(me())}`, { headers: await authHeaders() }));
+  return d.contacts || [];
+}
+
+/** Invitar a contactos a mi directo en marcha (aviso al móvil) → { sent } */
+export async function inviteContacts(id, userIds) {
+  return json(await fetch(`${BACKEND}/directos/${encodeURIComponent(id)}/invite`, {
+    method: 'POST', headers: await authHeaders(), body: JSON.stringify({ userId: me(), userIds }),
+  }));
+}
+
 export async function deleteDirecto(id) {
   return json(await fetch(`${BACKEND}/directos/${encodeURIComponent(id)}?${q({ userId: me() })}`, {
     method: 'DELETE', headers: await authHeaders(),

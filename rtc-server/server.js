@@ -831,6 +831,7 @@ io.on('connection', (socket) => {
   /** Likes: hasta 15 por segundo por persona (toques rápidos de corazón) */
   handle(socket, 'live:like', async ({ liveId, count = 1 }) => {
     const live = await getJoinedLive(liveId);
+    if (live.hostId === userId) return { likes: live.likes };   // el anfitrión no se pone corazones a sí mismo
     const now = Date.now();
     if (now - likeWindow.start > 1000) likeWindow = { start: now, count: 0 };
     const n = Math.max(1, Math.min(5, parseInt(count, 10) || 1));
@@ -849,12 +850,30 @@ io.on('connection', (socket) => {
     io.to(`user:${live.hostId}`).emit('live:joinRequest', { liveId, userId, name: socket.data.name });
   });
 
-  /** El anfitrión acepta una solicitud o invita directamente a un espectador */
-  handle(socket, 'live:approveGuest', ({ liveId, guestId }) => {
+  /** Quién está viendo ahora (solo el anfitrión, para invitar a subir; 2026-12-03): sin el anfitrión, los invitados ni los anónimos */
+  handle(socket, 'live:viewersList', async ({ liveId }) => {
+    const live = getLive(liveId);
+    requireHost(live);
+    const seen = new Map();
+    for (const s of await io.in(`live:${liveId}`).fetchSockets()) {
+      const id = s.data.userId;
+      if (!id || s.data.guest || id === live.hostId || live.guests.has(id) || seen.has(id)) continue;
+      seen.set(id, { userId: id, name: s.data.name || id, invited: live.invited.has(id) });
+    }
+    return { viewers: [...seen.values()].slice(0, 200) };
+  });
+
+  /** El anfitrión acepta una solicitud o invita directamente a un espectador (que tiene que estar viéndolo) */
+  handle(socket, 'live:approveGuest', async ({ liveId, guestId }) => {
     const live = getLive(liveId);
     requireHost(live);
     if (live.guests.size >= 3) throw new Error('Máximo 3 invitados a la vez');
-    const name = live.requests.get(guestId) || guestId;
+    let name = live.requests.get(guestId);
+    if (!name) {
+      const s = (await io.in(`live:${liveId}`).fetchSockets()).find(x => x.data.userId === guestId && !x.data.guest);
+      if (!s) throw new Error('Esa persona ya no está viendo el directo');
+      name = s.data.name || guestId;
+    }
     live.requests.delete(guestId);
     live.invited.set(guestId, name); // aparece en el escenario cuando pulse "Subir al directo"
     io.to(`user:${guestId}`).emit('live:approved', { liveId });

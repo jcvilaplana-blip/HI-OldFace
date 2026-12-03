@@ -1,6 +1,6 @@
 /**
  * SocialPage — la red social de OldFace (/social).
- *   · Arriba (sin logo): buscador, avisos y mi canal. Pestañas Para ti · Reels · Siguiendo · Directos.
+ *   · Arriba: logo (vuelve a Para ti), buscador, avisos y mi canal. Pestañas Para ti · Reels · Siguiendo · Directos.
  *   · Historias: los estados de siempre (con su privacidad), en fila.
  *   · Para ti / Siguiendo: muro de publicaciones. Reels: vídeos verticales a pantalla completa.
  *   · Directos: galería "Todos los directos" (En vivo ahora · Grabaciones, con Seguir); las grabaciones se abren en
@@ -22,7 +22,7 @@ import { RecordingPlayer } from '../components/SocialPlayer.jsx';
 import { PaySheet } from '../components/LivePay';
 import {
   useSocialTheme, useToast, Toast, Icon, ChannelAvatar, Verified, Segmented, BottomBar, PostCard, PostMenu, MediaViewer,
-  ReelsViewer, CommentsSheet, NotificationsSheet, VideoTile, PhotoTile, PostDetail, Sheet, postTitle, chip, shareText, RED,
+  ReelsViewer, CommentsSheet, NotificationsSheet, VideoTile, PhotoTile, PostDetail, Sheet, postTitle, chip, shareText, RED, SocialLogo,
 } from '../components/SocialUI.jsx';
 import { PublishScreen } from '../components/SocialComposer.jsx';
 import { tr } from '../i18n';
@@ -56,7 +56,8 @@ export default function SocialPage() {
   const [extraAuthors, setExtraAuthors] = useState({}); // autores de Explorar (menú ⋮ de un vídeo)
   const [storySignal, setStorySignal] = useState(0);    // Publicar → Historia abre el creador de estados
 
-  useBackClose(view === 'explore', () => setView('home'));
+  // Atrás desde Explorar, Siguiendo o Directos → Para ti (2026-12-03)
+  useBackClose(view === 'explore' || tab !== 'foryou', () => { setView('home'); setTab('foryou'); });
   const scroller = useRef(null);
   const goHome = () => { setView('home'); setTab('foryou'); scroller.current?.scrollTo({ top: 0, behavior: 'smooth' }); };
   const newStory = useCallback(() => { setView('home'); setTab('foryou'); setStorySignal(n => n + 1); }, []);
@@ -70,7 +71,7 @@ export default function SocialPage() {
     navigate(location.pathname + location.search, { replace: true, state: null });
   }, [location.state]); // eslint-disable-line
 
-  const openChannel = useCallback((uid) => uid && navigate(`/social/canal/${encodeURIComponent(uid)}`), [navigate]);
+  const openChannel = useCallback((uid) => uid && navigate(`/social/canal/${encodeURIComponent(uid)}`, { state: { fromSocial: true } }), [navigate]);
   const openLive = useCallback((id) => id && navigate(`/directo/${encodeURIComponent(id)}/live`), [navigate]);
 
   // Mi canal (se crea la primera vez) y avisos sin leer
@@ -152,6 +153,7 @@ export default function SocialPage() {
       {/* Cabecera */}
       <div style={{ position: 'sticky', top: 0, zIndex: 50, background: S.surface, paddingTop: 'var(--sat, 0px)', borderBottom: `1px solid ${S.border}` }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 14px 4px' }}>
+          <SocialLogo S={S} subtitle={tr('Tu red social y directos')} onClick={goHome} />
           <div style={{ flex: 1 }} />
           <RoundIcon S={S} label={tr('Buscar')} onClick={() => setSearchOpen(true)}><Icon name="search" size={21} /></RoundIcon>
           <RoundIcon S={S} label={tr('Avisos')} onClick={() => { setNotesOpen(true); setMe(m => (m ? { ...m, unread: 0 } : m)); }}>
@@ -206,14 +208,16 @@ export default function SocialPage() {
       {view === 'home' && tab === 'directos' && <DirectosTab S={S} me={user?.id} toast={toast} onOpenChannel={openChannel} onOpenLive={openLive} onGoDirecto={() => navigate('/directo')} />}
 
       {view === 'explore' && (
-        <ExploreView S={S} toast={toast} onOpenChannel={openChannel} onOpenLive={openLive}
+        <ExploreView S={S} toast={toast}
+          stories={<div style={{ background: S.surface, borderBottom: `1px solid ${S.border}`, padding: '10px 0 8px' }}><StatusList row user={user} T={T} isDark={isDark} accent={RED} /></div>}
+onOpenChannel={openChannel} onOpenLive={openLive}
           onOpenPost={(post, authors) => setDetail({ post, authors })}
           onOpenVideo={(post, list, authors) => openVideo(post, list, authors)}
           onSeeDirectos={() => { setView('home'); setTab('directos'); }}
           onMenu={(post, authors) => { setExtraAuthors(a => ({ ...a, ...authors })); setMenuFor(post); }} />
       )}
 
-      <BottomBar S={S} active={composer ? 'publish' : view === 'explore' ? 'explore' : 'home'} onHome={() => { setComposer(false); goHome(); }}
+      <BottomBar S={S} active={composer ? 'publish' : view === 'explore' ? 'explore' : null}
         onExplore={() => { setComposer(false); setView('explore'); }} onPublish={() => setComposer(true)}
         onMessages={() => navigate('/')} onChannel={() => openChannel(user?.id)} />
 
@@ -395,7 +399,7 @@ const Grid = ({ children }) => (
 );
 
 /** Explorar: categorías, en vivo, grabaciones, vídeos y fotos (3 por fila, cada sección con Público / Privado) */
-function ExploreView({ S, toast, onOpenChannel, onOpenLive, onOpenPost, onOpenVideo, onSeeDirectos, onMenu }) {
+function ExploreView({ S, stories, toast, onOpenChannel, onOpenLive, onOpenPost, onOpenVideo, onSeeDirectos, onMenu }) {
   const [category, setCategory] = useState('');
   const [live, setLive] = useState([]);
   const [recs, setRecs] = useState([]);
@@ -418,6 +422,7 @@ function ExploreView({ S, toast, onOpenChannel, onOpenLive, onOpenPost, onOpenVi
   const none = <p style={{ padding: '0 14px', margin: 0, color: S.muted, fontSize: 14 }}>{tr('Nada por aquí todavía')}</p>;
   return (
     <div>
+      {stories}
       <SectionHead S={S} icon="grid" iconColor={S.red} title={tr('Categorías')} onAll={() => setCats(true)} />
       <Row>
         <button onClick={() => setCategory('')} style={catChip(S, !category)}><Icon name="grid" size={13} />{tr('Todas')}</button>

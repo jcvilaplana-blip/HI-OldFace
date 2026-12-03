@@ -19,6 +19,7 @@ import { useCandidates, PeoplePicker, Sheet, PrimaryBtn } from './GroupSheets.js
 import { tr, LOCALE } from '../i18n';
 import MediaEditor from './MediaEditor.jsx';
 import { editVideo, editedFile, replaceStoryMedia } from '../utils/mediaEdit';
+import { scaleImage } from '../utils/social';
 
 const BACKEND = import.meta.env.VITE_BACKEND_URL || 'http://localhost:3001';
 const BRAND = '#3D5A80';
@@ -46,23 +47,8 @@ function privacyLabel(p, short = false) {
   return short ? `Solo ${n}` : tr('Solo {n} persona{p1}', { n, p1: n === 1 ? '' : 's' });
 }
 
-/** Foto → JPEG de hasta 1280 px (Blob) */
-function compressImage(file, max = 1280) {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      const r = Math.min(1, max / Math.max(img.width, img.height));
-      const c = document.createElement('canvas');
-      c.width = Math.round(img.width * r); c.height = Math.round(img.height * r);
-      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-      URL.revokeObjectURL(url);
-      c.toBlob(b => (b ? resolve(b) : reject(new Error(tr('No se pudo procesar la foto')))), 'image/jpeg', 0.82);
-    };
-    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error(tr('No se pudo leer la foto'))); };
-    img.src = url;
-  });
-}
+/** Foto → JPEG de hasta 1280 px (Blob); se descodifica fuera del hilo principal si se puede (más rápido, 2026-12-03) */
+const compressImage = (file, max = 1280) => scaleImage(file, max, 0.82);
 
 async function uploadFile(blob, userId) {
   const res = await fetch(`${BACKEND}/chat/upload?userId=${encodeURIComponent(userId)}`, {
@@ -219,9 +205,10 @@ export default function StatusList({ user, T, isDark, compact = false, onSeeAll,
     return (
       <>
         <div style={{ display: 'flex', gap: 6, overflowX: 'auto', padding: '0 10px', scrollbarWidth: 'none' }}>
-          {bubble('me', tr('Tu historia'), mine.length ? accent : null,
-            () => (mine.length ? open(user.id, [{ userId: user.id }]) : setCreating(true)),
-            <Avatar name={user?.name} src={user?.avatar || null} size="lg" />, !mine.length)}
+          {/* Siempre primero "+ Tu historia" (crear); si ya tengo historias, mi círculo va detrás (2026-12-03) */}
+          {bubble('new', tr('Tu historia'), null, () => setCreating(true), null, true)}
+          {mine.length > 0 && bubble('me', tr('Tú'), accent, () => open(user.id, [{ userId: user.id }]),
+            <Avatar name={user?.name} src={user?.avatar || null} size="lg" />)}
           {ordered.map(p => bubble(p.userId, p.name.split(' ')[0], p.allSeen ? (isDark ? 'rgba(255,255,255,0.18)' : '#CBD5E1') : accent,
             () => open(p.userId, ordered), <Thumb story={p.latest} name={p.name} avatar={p.avatar} />))}
         </div>
@@ -410,13 +397,17 @@ function StatusCreator({ user, T, isDark, counts, limits, onClose, onPublished }
     if (picked.length > room) setError(kind === 'image'
       ? tr('Solo puedes añadir {room} foto{p1} más (máximo {image} fotos y {total} estados)', { room, p1: room === 1 ? '' : 's', image: limits.image, total: limits.total })
       : tr('Solo puedes añadir {room} vídeo{p1} más (máximo {video} vídeos y {total} estados)', { room, p1: room === 1 ? '' : 's', video: limits.video, total: limits.total }));
-    for (const f of picked.slice(0, room)) {
+    // Las fotos se preparan todas a la vez y se van añadiendo en orden (antes, una detrás de otra)
+    const chosen = picked.slice(0, room);
+    const ready = chosen.map(f => (kind === 'video' ? null : compressImage(f).catch(e => e)));
+    for (const [k, f] of chosen.entries()) {
       try {
         if (kind === 'video') {
           if (f.size > MAX_VIDEO_MB * 1024 * 1024) { setError(tr('Un vídeo supera los {MAX_VIDEO_MB} MB y no se ha añadido', { MAX_VIDEO_MB })); continue; }
           setQueue(q => [...q, { type: 'video', blob: f, preview: URL.createObjectURL(f) }]);
         } else {
-          const b = await compressImage(f);
+          const b = await ready[k];
+          if (b instanceof Error) throw b;
           setQueue(q => [...q, { type: 'image', blob: b, preview: URL.createObjectURL(b) }]);
         }
       } catch (err) { setError(err.message); }

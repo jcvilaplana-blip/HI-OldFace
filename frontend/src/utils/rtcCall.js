@@ -120,7 +120,9 @@ export class RtcCall {
     const r = await rtcRequest('rtc:consume', {
       roomId: this.roomId, transportId: this.recvTransport.id, producerId, rtpCapabilities: this.device.rtpCapabilities,
     });
-    const consumer = await this.recvTransport.consume({ id: r.id, producerId: r.producerId, kind: r.kind, rtpParameters: r.rtpParameters });
+    // streamId por persona: el navegador sincroniza (lip sync) el audio y el vídeo que comparten stream (2026-12-03)
+    const consumer = await this.recvTransport.consume({ id: r.id, producerId: r.producerId, kind: r.kind, rtpParameters: r.rtpParameters,
+                                                        streamId: `peer-${userId}` });
     this.consumerOwner.set(producerId, { userId, consumer });
     const peer = this.ensurePeer(userId, name);
     // Nuevo MediaStream para que los elementos <video>/<audio> detecten el cambio

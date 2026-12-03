@@ -1,6 +1,6 @@
 /**
  * SocialChannelPage — canal de un usuario (/social/canal/:key, key = userId o @usuario). Aspecto de "Mi canal" (2026-12-02).
- *   · Cabecera (buscar, avisos, ⋮; sin logo) · portada (Editar portada) · foto (cámara) · nombre, @usuario y descripción.
+ *   · Cabecera (logo, buscar, avisos, ⋮) · portada (Editar portada) · foto (cámara) · nombre, @usuario y descripción.
  *   · Mío: Editar canal · Administrar canal (ganancias, directos, guardados, bloqueados) · Iniciar directo (si puede emitir).
  *     De otro: Seguir y campana.
  *   · Seguidores · Publicaciones · Visualizaciones (· Ganancias, solo en el mío).
@@ -8,7 +8,7 @@
  * Solo se ve lo que el servidor deja ver (públicos y, si soy su contacto, lo de "Solo mis contactos").
  */
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
 import { useBackClose } from '../utils/backHandler';
 import * as api from '../utils/social';
@@ -18,7 +18,7 @@ import { RecordingPlayer } from '../components/SocialPlayer.jsx';
 import { PaySheet, EarningsSheet } from '../components/LivePay';
 import {
   useSocialTheme, useToast, Toast, Icon, ChannelAvatar, Verified, BottomBar, PostCard, PostMenu, MediaViewer, ReelsViewer, CommentsSheet,
-  PostDetail, Sheet, Confirm, PrimaryBtn, postTitle, shareText, chip, SHARE_BASE, RED,
+  PostDetail, Sheet, Confirm, PrimaryBtn, postTitle, shareText, chip, SHARE_BASE, RED, SocialLogo,
 } from '../components/SocialUI.jsx';
 import { PublishScreen } from '../components/SocialComposer.jsx';
 import { tr } from '../i18n';
@@ -90,7 +90,10 @@ export default function SocialChannelPage() {
   }, [loadChannel, loadContent]);
 
   const isMe = !!ch?.isMe;
-  const back = () => (window.history.length > 1 ? navigate(-1) : navigate('/social'));
+  // Atrás → Para ti (2026-12-03): si venimos de Social se vuelve atrás; si no, se va a /social
+  const location = useLocation();
+  const back = () => (location.state?.fromSocial ? navigate(-1) : navigate('/social', { replace: true }));
+  useBackClose(!location.state?.fromSocial, back);   // botón Atrás de Android, igual
   const openChannel = (uid) => uid && uid !== ch?.userId && navigate(`/social/canal/${encodeURIComponent(uid)}`);
 
   // ── Seguir y campana ──
@@ -165,6 +168,7 @@ export default function SocialChannelPage() {
       <div style={{ position: 'sticky', top: 0, zIndex: 20, background: S.surface, paddingTop: 'var(--sat, 0px)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px 8px' }}>
           {!isMe && <button onClick={back} aria-label={tr('Atrás')} style={{ background: 'none', border: 'none', color: S.text, cursor: 'pointer', padding: 0, display: 'flex' }}><Icon name="back" size={24} /></button>}
+          <SocialLogo S={S} onClick={() => navigate('/social')} />
           <span style={{ flex: 1 }} />
           <button onClick={() => navigate('/social', { state: { search: true } })} aria-label={tr('Buscar')} style={headBtn(S)}><Icon name="search" size={19} /></button>
           <button onClick={() => navigate('/social', { state: { notes: true } })} aria-label={tr('Avisos')} style={{ ...headBtn(S), position: 'relative' }}>
@@ -288,7 +292,8 @@ export default function SocialChannelPage() {
 
       <BottomBar S={S} active={composer ? 'publish' : isMe ? 'channel' : null} onHome={() => navigate('/social')}
         onExplore={() => navigate('/social?view=explore')} onPublish={() => setComposer(true)}
-        onMessages={() => navigate('/')} onChannel={() => (isMe ? window.scrollTo({ top: 0, behavior: 'smooth' }) : navigate(`/social/canal/${encodeURIComponent(user?.id)}`))} />
+        onMessages={() => navigate('/')}
+        onChannel={() => { setComposer(false); if (isMe) window.scrollTo({ top: 0, behavior: 'smooth' }); else navigate(`/social/canal/${encodeURIComponent(user?.id)}`); }} />
 
       {menuOpen && ch && <ChannelMenu S={S} ch={ch} toast={toast} onClose={() => setMenuOpen(false)} onEdit={() => setEditOpen(true)} onSaved={() => setSavedOpen(true)}
         onBlocked={async () => { const c = await loadChannel(); loadContent(c); }} />}

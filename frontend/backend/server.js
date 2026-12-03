@@ -152,7 +152,7 @@ const PUSH_TEXT = {
     sticker: '🌟 Te ha enviado un sticker',
     gAudio: '🎤 Nota de voz', gLocation: '📍 Ubicación', gImage: '📷 Foto', gVideo: '🎥 Vídeo', gSticker: '🌟 Sticker',
     videoNote: '⭕ Te ha enviado una nota de vídeo', gVideoNote: '⭕ Nota de vídeo', urgent: '🔴 URGENTE',
-    someone: 'Alguien', group: 'Grupo', isLive: (n) => `🔴 ${n} está en directo`, tapToWatch: 'Toca para verlo',
+    someone: 'Alguien', group: 'Grupo', isLive: (n) => `🔴 ${n} está en directo`, tapToWatch: 'Toca para verlo', liveInvite: (n) => `🔴 ${n} te invita a su directo`,
   },
   en: {
     audio: '🎤 Sent you a voice message', location: '📍 Sent you their location',
@@ -161,7 +161,7 @@ const PUSH_TEXT = {
     sticker: '🌟 Sent you a sticker',
     gAudio: '🎤 Voice message', gLocation: '📍 Location', gImage: '📷 Photo', gVideo: '🎥 Video', gSticker: '🌟 Sticker',
     videoNote: '⭕ Sent you a video note', gVideoNote: '⭕ Video note', urgent: '🔴 URGENT',
-    someone: 'Someone', group: 'Group', isLive: (n) => `🔴 ${n} is live`, tapToWatch: 'Tap to watch',
+    someone: 'Someone', group: 'Group', isLive: (n) => `🔴 ${n} is live`, tapToWatch: 'Tap to watch', liveInvite: (n) => `🔴 ${n} invites you to their live`,
   },
 };
 const pushText = (userId) => PUSH_TEXT[userLang(userId)];
@@ -2651,6 +2651,55 @@ router.put('/directos/:id', (req, res) => {
   return res.json(directoFor(d, userId));
 });
 
+/**
+ * Invitar a contactos a un directo en marcha (2026-12-03): aviso al móvil "X te invita a su directo".
+ * Solo el anfitrión, solo a sus contactos que ya pueden ver ese directo (no abre la puerta a nadie más) y como mucho
+ * una invitación por persona y directo cada 10 minutos. Devuelve cuántos avisos se mandaron.
+ */
+const liveInvites = new Map();   // `${directoId}|${userId}` → hora de la última invitación (solo en memoria)
+const LIVE_INVITE_GAP = 10 * 60_000;
+
+/** GET /directos/:id/invitable — contactos del anfitrión que pueden ver este directo (para la hoja Invitar) */
+router.get('/directos/:id/invitable', (req, res) => {
+  const userId = requireSession(req, res);
+  if (!userId) return;
+  const d = directoStore.get(req.params.id);
+  if (!d || d.creatorId !== userId) return res.status(404).json({ error: 'Directo no encontrado' });
+  const list = [...contactsOf(userId)]
+    .filter(id => id !== userId && canSeeDirecto(d, id) && !social.blockedEither(userId, id))
+    .map(id => { const u = findUserById(id); return u ? { userId: id, name: u.name || 'OldFace', avatar: avatarFor(u, userId),
+                                                          invited: Date.now() - (liveInvites.get(`${d.id}|${id}`) || 0) < LIVE_INVITE_GAP } : null; })
+    .filter(Boolean)
+    .sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  return res.json({ contacts: list });
+});
+
+/** POST /directos/:id/invite — { userIds: [...] } (Bearer, solo el anfitrión y con el directo en vivo) */
+router.post('/directos/:id/invite', (req, res) => {
+  const userId = requireSession(req, res);
+  if (!userId) return;
+  const d = directoStore.get(req.params.id);
+  if (!d || d.creatorId !== userId) return res.status(404).json({ error: 'Directo no encontrado' });
+  if (d.status !== 'live') return res.status(400).json({ error: 'El directo no está en marcha' });
+  const ids = Array.isArray(req.body?.userIds) ? [...new Set(req.body.userIds.filter(x => typeof x === 'string'))] : [];
+  if (!ids.length || ids.length > 50) return res.status(400).json({ error: 'Elige entre 1 y 50 contactos' });
+  const hostName = findUserById(userId)?.name || 'Alguien';
+  const mine = contactsOf(userId);
+  let sent = 0;
+  for (const id of ids) {
+    if (id === userId || !findUserById(id) || !mine.has(id)) continue;
+    if (!canSeeDirecto(d, id) || social.blockedEither(userId, id)) continue;
+    const key = `${d.id}|${id}`;
+    if (Date.now() - (liveInvites.get(key) || 0) < LIVE_INVITE_GAP) continue;
+    liveInvites.set(key, Date.now());
+    const T = pushText(id);
+    pushToUser(id, T.liveInvite(hostName), d.title || T.tapToWatch, { type: 'live', directoId: d.id });
+    rtcEmit(id, 'live:started', { directoId: d.id, title: d.title, hostName });
+    sent++;
+  }
+  return res.json({ sent });
+});
+
 /** DELETE /directos/:id?userId= — solo el anfitrión (Bearer); sus grabaciones se quedan en el canal */
 router.delete('/directos/:id', (req, res) => {
   const userId = requireSession(req, res);
@@ -2987,18 +3036,18 @@ router.get('/admin/calls', adminAuth, (_req, res) => {
   res.json({ calls: all.slice(0, 200) });
 });
 
-// ── Apps del menú emergente que se pueden ocultar (Social y Karaoke: ocultas hasta que el administrador las muestre) ──
-const APP_FEATURES = ['social', 'karaoke'];
-const appFeatures = { social: false, karaoke: false, ...loadJSON('app_features.json', {}) };
+// ── Apps del menú emergente que se pueden ocultar (Social, Karaoke y Poll: ocultas hasta que el administrador las muestre) ──
+const APP_FEATURES = ['social', 'karaoke', 'poll'];
+const appFeatures = { social: false, karaoke: false, poll: false, ...loadJSON('app_features.json', {}) };
 const saveAppFeatures = () => saveJSON('app_features.json', appFeatures);
 
-/** GET /app/features — { social, karaoke }: qué apps salen en el menú (público: no tiene datos de nadie) */
+/** GET /app/features — { social, karaoke, poll }: qué apps salen en el menú (público: no tiene datos de nadie) */
 router.get('/app/features', (_req, res) => res.json(appFeatures));
 
 /** GET /admin/features — lo mismo, para el panel */
 router.get('/admin/features', adminAuth, (_req, res) => res.json(appFeatures));
 
-/** PUT /admin/features — { social?: bool, karaoke?: bool } mostrar u ocultar cada app */
+/** PUT /admin/features — { social?: bool, karaoke?: bool, poll?: bool } mostrar u ocultar cada app */
 router.put('/admin/features', adminAuth, (req, res) => {
   const body = req.body || {};
   const keys = Object.keys(body);

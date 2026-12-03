@@ -824,7 +824,7 @@ async function initDashboard() {
 }
 
 // ── Apps del menú emergente: Mostrar / Ocultar ───────────────
-const FEATURE_NAMES = { social: '✨ Social', karaoke: '🎤 Karaoke' };
+const FEATURE_NAMES = { social: '✨ Social', karaoke: '🎤 Karaoke', poll: '📊 Poll (encuestas)' };
 async function loadFeatures() {
   try { renderFeatures(await apiP('/api/admin/features')); }
   catch (e) { set('feat-list', ''); toast(e.message, 'er'); }

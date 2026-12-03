@@ -12,7 +12,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
 import { RtcCall } from '../utils/rtcCall';
 import { ensureRtcConnected, rtcRequest, onRtc } from '../utils/rtcClient';
-import { saveDirecto, formatMoney, listDirectos } from '../utils/directos';
+import { saveDirecto, formatMoney, listDirectos, invitableContacts, inviteContacts } from '../utils/directos';
 import * as social from '../utils/social';
 import { useBackClose } from '../utils/backHandler';
 import { PaySheet } from '../components/LivePay';
@@ -82,6 +82,9 @@ function DirectoLive() {
   const [others,    setOthers]    = useState([]);       // otros directos en vivo que puedo ver
   const [creatorCh, setCreatorCh] = useState(null);     // canal de Social del anfitrión (para Seguir)
   const [menuOpen,  setMenuOpen]  = useState(false);    // ••• de la pantalla completa
+  const [inviteOpen, setInviteOpen] = useState(false);  // anfitrión: hoja Invitar (viendo ahora y mis contactos)
+  const [invitePrompt, setInvitePrompt] = useState(false); // espectador: aviso "te invitan a subir"
+  const [confirmEnd, setConfirmEnd] = useState(false);  // anfitrión: ¿finalizar el directo?
   const [emojiOpen, setEmojiOpen] = useState(false);    // emojis rápidos al comentar
   const [paused,    setPaused]    = useState(false);    // reproductor: imagen parada (el directo sigue)
 
@@ -190,7 +193,7 @@ function DirectoLive() {
       onRtc('live:ended',   (p) => { if (mine(p)) { cleanup(); setStatus('ended'); } }),
       onRtc('live:hostAway', (p) => { if (mine(p)) setHostAway(true); }),
       onRtc('live:hostBack', (p) => { if (mine(p)) setHostAway(false); }),
-      onRtc('live:approved', (p) => { if (mine(p)) { setApproved(true); setRequested(false); showToast(tr('¡El anfitrión te ha aceptado!')); } }),
+      onRtc('live:approved', (p) => { if (mine(p)) { setApproved(true); setRequested(false); setInvitePrompt(true); } }),
       onRtc('live:rejected', (p) => { if (mine(p)) { setRequested(false); showToast(tr('El anfitrión no ha aceptado tu solicitud')); } }),
       onRtc('live:removed',  (p) => { if (mine(p)) leaveStage(true); }),
       ...(amHost ? [onRtc('live:joinRequest', (p) => {
@@ -304,16 +307,18 @@ function DirectoLive() {
   };
 
   // ── Escenario: anfitrión + invitados ──────────────────────────────────────
+  // Solo la cámara frontal se ve en espejo (la trasera, tal cual)
+  const frontCam = callRef.current?.facingMode !== 'environment';
   const stage = [];
   if (hostId) {
     stage.push(isHost
-      ? { id: hostId, name: tr('Tú'), stream: localStream, local: true, videoOff: !camOn }
+      ? { id: hostId, name: tr('Tú'), stream: localStream, local: true, mirror: frontCam, videoOff: !camOn }
       : { id: hostId, name: directo?.creatorName || tr('Anfitrión'), ...(streams[hostId] || {}) });
   }
   for (const g of guests) {
     if (g.userId === hostId) continue;
     if (g.userId === user?.id) {
-      if (onStage) stage.push({ id: g.userId, name: tr('Tú'), stream: localStream, local: true, videoOff: !camOn });
+      if (onStage) stage.push({ id: g.userId, name: tr('Tú'), stream: localStream, local: true, mirror: frontCam, videoOff: !camOn });
     } else {
       stage.push({ id: g.userId, name: g.name, ...(streams[g.userId] || {}) });
     }
@@ -428,7 +433,8 @@ function DirectoLive() {
           {canFollow && <button onClick={follow} style={{ background: RED, color: 'white', border: 'none', borderRadius: 999, padding: '9px 18px', fontWeight: 800, fontSize: 14, cursor: 'pointer', boxShadow: '0 6px 16px rgba(240,23,75,0.35)' }}>{tr('Seguir')}</button>}
         </div>
         <div style={{ display: 'flex', gap: 8, padding: '0 14px 4px', alignItems: 'center' }}>
-          <button onClick={like} style={chipBtn}><span style={{ color: RED }}>❤</span> {social.compact(likes)}</button>
+          {/* El anfitrión ve el total de corazones pero no se los pone a sí mismo */}
+          <button onClick={isHost ? undefined : like} style={{ ...chipBtn, cursor: isHost ? 'default' : 'pointer' }}><span style={{ color: RED }}>❤</span> {social.compact(likes)}</button>
           <button onClick={() => setFull(true)} style={chipBtn}><Icon name="comment" size={16} /> {chat.length}</button>
           <button onClick={share} style={chipBtn}><Icon name="share" size={16} /> {tr('Compartir')}</button>
           <span style={{ flex: 1 }} />
@@ -461,13 +467,28 @@ function DirectoLive() {
     </button>
   );
   const svg = (d, fill = 'none') => <svg width="22" height="22" viewBox="0 0 24 24" fill={fill} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>;
+  // Botón redondo con su nombre debajo (columna derecha y barra de abajo)
+  const roundLabeled = (key, icon, label, onPress, { bg = 'rgba(0,0,0,0.38)', border = '1.5px solid rgba(255,255,255,0.55)', size = 44, badge = 0, off = false } = {}) => (
+    <button key={key} type="button" onClick={onPress} aria-label={label} style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer', padding: 0, flexShrink: 0,
+             display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3, fontSize: 11.5, fontWeight: 600, textShadow: '0 1px 3px rgba(0,0,0,0.7)' }}>
+      <span style={{ position: 'relative', width: size, height: size, borderRadius: '50%', background: off ? 'rgba(239,68,68,0.85)' : bg, border,
+                     display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box' }}>
+        {icon}
+        {badge > 0 && <span style={{ position: 'absolute', top: -5, right: -5, background: RED, borderRadius: 10, minWidth: 18, height: 18, fontSize: 11, fontWeight: 800,
+                                     display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 5px', textShadow: 'none' }}>{badge}</span>}
+      </span>
+      {label}
+    </button>
+  );
+  const sideBtn = (key, icon, label, onPress, off) => roundLabeled(key, icon, label, onPress, { border: 'none', off });
+  const hostBar = isHost;   // anfitrión: Invitar · Solicitudes · Más · Finalizar abajo, con sus nombres
 
   return (
     <div style={{ position: 'fixed', inset: 0, background: multi ? '#0B1020' : '#000', zIndex: 50, overflow: 'hidden', color: 'white' }}>
 
       {/* Escenario: solo quien emite → toda la pantalla · con invitados → cuadrícula 2×2 arriba */}
       {multi ? (
-        <div style={{ position: 'absolute', top: `calc(${top} + 56px)`, left: 8, right: 8, height: '50%', display: 'grid', gap: 6,
+        <div style={{ position: 'absolute', top: `calc(${top} + 56px)`, left: 8, right: isHost || onStage ? 70 : 8, height: '50%', display: 'grid', gap: 6,
                       gridTemplateColumns: '1fr 1fr', gridTemplateRows: stage.length > 2 ? '1fr 1fr' : '1fr' }}>
           {stage.map(p => (
             <StageTile key={p.id} {...p} showName rounded
@@ -483,7 +504,7 @@ function DirectoLive() {
 
       {/* ── Cabecera: quién emite y sus espectadores (con invitados, solo EN VIVO · 👁 · tiempo) ── */}
       <div style={{ position: 'absolute', top, left: 12, right: 12, display: 'flex', alignItems: 'center', gap: 8, zIndex: 5 }}>
-        {!multi && (
+        {!multi && !isHost && (
           <div onClick={openHostChannel} style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0, flex: 1, cursor: openHostChannel ? 'pointer' : 'default' }}>
             <ChannelAvatar author={{ name: hostLabel, avatar: hostAvatar }} size={42} ring ringBg="#000" />
             <div style={{ minWidth: 0, textShadow: '0 1px 4px rgba(0,0,0,0.6)' }}>
@@ -499,9 +520,14 @@ function DirectoLive() {
           <button onClick={follow} style={{ background: RED, color: 'white', border: 'none', borderRadius: 999, padding: '6px 12px', fontWeight: 700, fontSize: 12, cursor: 'pointer', flexShrink: 0 }}>{tr('Seguir')}</button>
         )}
         <span style={headPill(RED)}>{tr('EN VIVO')}</span>
-        {multi && <span style={{ ...headPill('rgba(0,0,0,0.45)'), display: 'flex', alignItems: 'center', gap: 5 }}><EyeIcon /> {social.compact(viewers)}</span>}
+        {(multi || isHost) && <span style={{ ...headPill('rgba(0,0,0,0.45)'), display: 'flex', alignItems: 'center', gap: 5 }}><EyeIcon /> {social.compact(viewers)}</span>}
         <span style={headPill('rgba(0,0,0,0.45)')}>{elapsed}</span>
-        {multi && <div style={{ flex: 1 }} />}
+        {(multi || isHost) && <div style={{ flex: 1 }} />}
+        {isHost && (
+          <button onClick={() => setMenuOpen(true)} aria-label={tr('Más opciones')} style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer', padding: 2, display: 'flex', flexShrink: 0 }}>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="white"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>
+          </button>
+        )}
         <button onClick={close} aria-label={tr('Cerrar')} style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer', padding: 2, display: 'flex', flexShrink: 0 }}>
           {svg('M18 6L6 18M6 6l12 12')}
         </button>
@@ -511,9 +537,22 @@ function DirectoLive() {
       {tapForSound}
       {heartsLayer}
 
+      {/* ── Columna derecha (quien emite o está en el escenario; referencia 2026-12-03): todo a mano, nada escondido en ••• ── */}
+      {(isHost || onStage) && (
+        <div style={{ position: 'absolute', right: 8, top: `calc(${top} + 60px)`, zIndex: 6, display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center' }}>
+          {sideBtn('flip', svg('M20 7h-3l-2-3H9L7 7H4a2 2 0 00-2 2v9a2 2 0 002 2h16a2 2 0 002-2V9a2 2 0 00-2-2zM9 13a3 3 0 015-2.2M15 13a3 3 0 01-5 2.2'), tr('Girar'), flipCam)}
+          {sideBtn('mic', svg(micOn ? 'M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3zM19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8' : 'M1 1l22 22M9 9v3a3 3 0 005.1 2.1M15 9.3V4a3 3 0 00-5.9-.6M17 17a7 7 0 01-12-5v-2M19 10v2a7 7 0 01-.1 1.2M12 19v4M8 23h8'),
+            micOn ? tr('Micrófono') : tr('Sin micro'), toggleMic, !micOn)}
+          {sideBtn('cam', svg(camOn ? 'M23 7l-7 5 7 5zM1 5h15v14H1z' : 'M1 1l22 22M16 16v1a2 2 0 01-2 2H3a2 2 0 01-2-2V7a2 2 0 012-2h2m5.7 0H14a2 2 0 012 2v3.3l1 1L23 7v10'),
+            camOn ? tr('Cámara') : tr('Sin cámara'), toggleCam, !camOn)}
+          {isHost && sideBtn('invite', svg('M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2M9 11a4 4 0 100-8 4 4 0 000 8zM23 21v-2a4 4 0 00-3-3.9M16 3.1a4 4 0 010 7.8'), tr('Invitar'), () => setInviteOpen(true))}
+          {sideBtn('share', svg('M15 5l6 6-6 6M21 11H10a7 7 0 00-7 7v1'), tr('Compartir'), share)}
+        </div>
+      )}
+
       {/* ── Comentarios: foto y burbuja con el nombre en color ── */}
       <div style={{
-        position: 'absolute', left: 10, right: 70, bottom: `calc(env(safe-area-inset-bottom, 0px) + ${emojiOpen ? 128 : 76}px)`,
+        position: 'absolute', left: 10, right: 70, bottom: `calc(env(safe-area-inset-bottom, 0px) + ${(emojiOpen ? 52 : 0) + (hostBar ? 92 : 76)}px)`,
         maxHeight: multi ? '26vh' : '36vh', overflowY: 'auto', zIndex: 5, scrollbarWidth: 'none',
         WebkitMaskImage: 'linear-gradient(transparent, black 16%)', maskImage: 'linear-gradient(transparent, black 16%)',
       }}>
@@ -532,7 +571,7 @@ function DirectoLive() {
 
       {/* ── Emojis rápidos ── */}
       {emojiOpen && (
-        <div style={{ position: 'absolute', left: 12, right: 12, bottom: 'calc(env(safe-area-inset-bottom, 0px) + 72px)', zIndex: 8, display: 'flex', gap: 4, overflowX: 'auto',
+        <div style={{ position: 'absolute', left: 12, right: 12, bottom: `calc(env(safe-area-inset-bottom, 0px) + ${hostBar ? 86 : 72}px)`, zIndex: 8, display: 'flex', gap: 4, overflowX: 'auto',
                       background: 'rgba(0,0,0,0.55)', borderRadius: 16, padding: '6px 8px', scrollbarWidth: 'none' }}>
           {LIVE_EMOJIS.map(e => <button key={e} type="button" onClick={() => setText(t => (t + e).slice(0, 200))} style={{ background: 'none', border: 'none', fontSize: 24, cursor: 'pointer', padding: 2 }}>{e}</button>)}
         </div>
@@ -541,7 +580,7 @@ function DirectoLive() {
       {/* ── Barra inferior: escribir un comentario · ••• · me gusta ── */}
       <form onSubmit={sendChat} style={{
         position: 'absolute', left: 12, right: 12, bottom: 'calc(env(safe-area-inset-bottom, 0px) + 14px)',
-        display: 'flex', gap: 10, alignItems: 'center', zIndex: 7,
+        display: 'flex', gap: hostBar ? 6 : 10, alignItems: 'center', zIndex: 7,
       }}>
         <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 8, background: 'rgba(20,28,48,0.75)', border: '1px solid rgba(255,255,255,0.28)', borderRadius: 26, padding: '0 6px 0 12px' }}>
           <button type="button" onClick={() => setEmojiOpen(v => !v)} aria-label={tr('Emoji')} style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer', padding: 0, display: 'flex' }}>
@@ -555,37 +594,68 @@ function DirectoLive() {
             </button>
           )}
         </div>
-        <button type="button" onClick={() => setMenuOpen(true)} aria-label={tr('Más opciones')} style={{ position: 'relative', width: 44, height: 44, borderRadius: '50%', flexShrink: 0,
+        {hostBar && <>
+          {roundLabeled('invite', svg('M15 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2M8 11a4 4 0 100-8 4 4 0 000 8zM17 11l3 3-3 3M20 14h-6'), tr('Invitar'), () => setInviteOpen(true))}
+          {roundLabeled('req', svg('M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2M9 11a4 4 0 100-8 4 4 0 000 8zM23 21v-2a4 4 0 00-3-3.9M16 3.1a4 4 0 010 7.8'), tr('Solicitudes'),
+            () => setShowRequests(true), { badge: requests.length })}
+          {roundLabeled('more', <svg width="20" height="20" viewBox="0 0 24 24" fill="white"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>,
+            tr('Más'), () => setMenuOpen(true))}
+          {roundLabeled('end', <span style={{ width: 16, height: 16, borderRadius: 3, background: 'white' }} />, tr('Finalizar'), () => setConfirmEnd(true),
+            { bg: RED, border: 'none', size: 52 })}
+        </>}
+        {!hostBar && <button type="button" onClick={() => setMenuOpen(true)} aria-label={tr('Más opciones')} style={{ position: 'relative', width: 44, height: 44, borderRadius: '50%', flexShrink: 0,
                  border: '1.5px solid rgba(255,255,255,0.6)', background: 'rgba(0,0,0,0.35)', color: 'white', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="white"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
           {isHost && requests.length > 0 && (
             <span style={{ position: 'absolute', top: -4, right: -4, background: RED, borderRadius: 10, minWidth: 18, height: 18, fontSize: 11, fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 5px' }}>{requests.length}</span>
           )}
           {!isHost && approved && !onStage && <span style={{ position: 'absolute', top: -2, right: -2, width: 12, height: 12, borderRadius: '50%', background: '#22c55e' }} />}
-        </button>
-        <button type="button" onClick={like} aria-label={tr('Me gusta')} style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer', display: 'flex', padding: 0, flexShrink: 0 }}>
-          <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M20.8 4.6a5.5 5.5 0 00-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 00-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 000-7.8z"/></svg>
-        </button>
+        </button>}
+        {!isHost && (
+          <button type="button" onClick={like} aria-label={tr('Me gusta')} style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer', display: 'flex', padding: 0, flexShrink: 0 }}>
+            <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M20.8 4.6a5.5 5.5 0 00-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 00-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 000-7.8z"/></svg>
+          </button>
+        )}
       </form>
 
-      {/* ── ••• Más opciones: micro, cámara, solicitudes, compartir, unirse, finalizar ── */}
+      {/* ── ••• Más: unirse/subir/bajar, compartir y salir de pantalla completa (micro, cámara, girar, solicitudes y finalizar ya están fuera) ── */}
       {menuOpen && (
         <div onClick={() => setMenuOpen(false)} style={{ position: 'absolute', inset: 0, zIndex: 20, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'flex-end' }}>
           <div onClick={e => e.stopPropagation()} style={{ width: '100%', background: '#111827', borderRadius: '22px 22px 0 0', padding: '8px 16px calc(env(safe-area-inset-bottom, 0px) + 16px)', maxHeight: '70vh', overflowY: 'auto' }}>
-            {(isHost || onStage) && <>
-              {menuRow('mic', svg(micOn ? 'M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3zM19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8' : 'M1 1l22 22M9 9v3a3 3 0 005.1 2.1M15 9.3V4a3 3 0 00-5.9-.6M17 17a7 7 0 01-12-5v-2M19 10v2a7 7 0 01-.1 1.2M12 19v4M8 23h8'),
-                micOn ? tr('Silenciar micrófono') : tr('Activar micrófono'), toggleMic)}
-              {menuRow('cam', svg('M23 7l-7 5 7 5zM1 5h15v14H1z'), camOn ? tr('Apagar cámara') : tr('Encender cámara'), toggleCam)}
-              {menuRow('flip', svg('M20 7h-3l-2-3H9L7 7H4a2 2 0 00-2 2v9a2 2 0 002 2h16a2 2 0 002-2V9a2 2 0 00-2-2zM9 13a3 3 0 015-2.2M15 13a3 3 0 01-5 2.2'), tr('Girar cámara'), flipCam)}
-            </>}
-            {isHost && menuRow('req', svg('M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2M9 11a4 4 0 100-8 4 4 0 000 8zM19 8v6M22 11h-6'),
-              requests.length ? tr('Solicitudes para unirse ({n})', { n: requests.length }) : tr('Solicitudes para unirse'), () => setShowRequests(true))}
             {!isHost && !onStage && !approved && menuRow('join', <span style={{ fontSize: 20 }}>🙋</span>, requested ? tr('Solicitud enviada') : tr('Pedir unirse al directo'), requested ? () => {} : requestJoin)}
             {!isHost && approved && !onStage && menuRow('stage', <span style={{ fontSize: 20 }}>🎤</span>, tr('Subir al directo'), goOnStage, '#4ade80')}
             {onStage && menuRow('down', svg('M12 5v14M19 12l-7 7-7-7'), tr('Bajar del directo'), () => leaveStage(false))}
             {menuRow('share', svg('M18 8a3 3 0 100-6 3 3 0 000 6zM6 15a3 3 0 100-6 3 3 0 000 6zM18 22a3 3 0 100-6 3 3 0 000 6zM8.6 13.5l6.8 4M15.4 6.5l-6.8 4'), tr('Compartir'), share)}
             {!isHost && menuRow('list', svg('M8 3v3a2 2 0 01-2 2H3M21 8h-3a2 2 0 01-2-2V3M3 16h3a2 2 0 012 2v3M16 21v-3a2 2 0 012-2h3'), tr('Salir de pantalla completa'), () => setFull(false))}
-            {isHost && menuRow('end', svg('M18 6L6 18M6 6l12 12'), tr('Finalizar directo'), endLive, '#F87171')}
+          </div>
+        </div>
+      )}
+
+      {/* ── Invitar (anfitrión): a subir a quien ya lo ve, o aviso al móvil a mis contactos ── */}
+      {inviteOpen && <InviteSheet liveId={directoId} onClose={() => setInviteOpen(false)} showToast={showToast} />}
+
+      {/* ── Espectador: el anfitrión le invita a subir (o ha aceptado su solicitud) ── */}
+      {invitePrompt && approved && !onStage && !isHost && (
+        <div style={{ position: 'absolute', left: 16, right: 16, top: '38%', zIndex: 15, background: 'rgba(17,24,39,0.94)', borderRadius: 20, padding: 18,
+                      boxShadow: '0 12px 40px rgba(0,0,0,0.5)', textAlign: 'center' }}>
+          <p style={{ margin: '0 0 4px', fontSize: 28 }}>🎤</p>
+          <p style={{ margin: '0 0 14px', fontSize: 16, fontWeight: 700 }}>{tr('{name} te invita a subir al directo', { name: hostName })}</p>
+          <div style={{ display: 'flex', gap: 10 }}>
+            <button onClick={() => setInvitePrompt(false)} style={{ ...pill('rgba(255,255,255,0.14)'), flex: 1, padding: '11px 0' }}>{tr('Ahora no')}</button>
+            <button onClick={() => { setInvitePrompt(false); goOnStage(); }} style={{ ...pill('#22c55e'), flex: 1, padding: '11px 0' }}>{tr('Subir al directo')}</button>
+          </div>
+        </div>
+      )}
+
+      {/* ── ¿Finalizar? (el botón rojo está a mano: se confirma para no cortar el directo sin querer) ── */}
+      {confirmEnd && (
+        <div onClick={() => setConfirmEnd(false)} style={{ position: 'absolute', inset: 0, zIndex: 25, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+          <div onClick={e => e.stopPropagation()} style={{ width: '100%', maxWidth: 340, background: '#111827', borderRadius: 20, padding: 20, textAlign: 'center' }}>
+            <p style={{ margin: '0 0 16px', fontSize: 16, fontWeight: 700 }}>{tr('¿Finalizar el directo?')}</p>
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button onClick={() => setConfirmEnd(false)} style={{ ...pill('rgba(255,255,255,0.14)'), flex: 1, padding: '11px 0' }}>{tr('Cancelar')}</button>
+              <button onClick={() => { setConfirmEnd(false); endLive(); }} style={{ ...pill(RED), flex: 1, padding: '11px 0' }}>{tr('Finalizar')}</button>
+            </div>
           </div>
         </div>
       )}
@@ -658,7 +728,7 @@ function FullIcon({ exit = false }) {
 }
 
 // ── Componentes ───────────────────────────────────────────────────────────────
-function StageTile({ stream, name, local, videoOff, showName, rounded, onRemove, onAutoplayBlocked }) {
+function StageTile({ stream, name, local, mirror, videoOff, showName, rounded, onRemove, onAutoplayBlocked }) {
   const ref = useRef(null);
   useEffect(() => {
     const v = ref.current;
@@ -673,7 +743,7 @@ function StageTile({ stream, name, local, videoOff, showName, rounded, onRemove,
     <div style={{ position: 'relative', background: '#111827', overflow: 'hidden', minHeight: 0, borderRadius: rounded ? 14 : 0 }}>
       {stream && (
         <video ref={ref} data-live data-local={local ? '1' : undefined} autoPlay playsInline muted={!!local}
-          style={{ width: '100%', height: '100%', objectFit: 'cover', transform: local ? 'scaleX(-1)' : 'none', visibility: videoOff ? 'hidden' : 'visible' }} />
+          style={{ width: '100%', height: '100%', objectFit: 'cover', transform: local && mirror ? 'scaleX(-1)' : 'none', visibility: videoOff ? 'hidden' : 'visible' }} />
       )}
       {(!stream || videoOff) && (
         <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
@@ -732,4 +802,94 @@ function iconBtn(size) {
 
 function pill(bg) {
   return { background: bg, color: 'white', border: 'none', borderRadius: 18, padding: '7px 14px', fontSize: 12, fontWeight: 800, cursor: 'pointer' };
+}
+
+/**
+ * Hoja Invitar del anfitrión (2026-12-03):
+ *   · Viendo ahora: quien ya está viendo el directo → "Invitar a subir" (le sale un aviso para subir al escenario).
+ *   · Mis contactos: los que pueden ver este directo → aviso al móvil "X te invita a su directo".
+ * Los permisos los comprueba el servidor (solo el anfitrión, solo su público).
+ */
+function InviteSheet({ liveId, onClose, showToast }) {
+  useBackClose(true, onClose);
+  const [tab, setTab] = useState('viewers');
+  const [viewersList, setViewersList] = useState(null);
+  const [contacts, setContacts] = useState(null);
+  const [picked, setPicked] = useState(() => new Set());
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    rtcRequest('live:viewersList', { liveId }).then(r => setViewersList(r.viewers || [])).catch(() => setViewersList([]));
+    invitableContacts(liveId).then(setContacts).catch(e => { setContacts([]); showToast(e.message); });
+  }, [liveId]); // eslint-disable-line
+  const inviteViewer = async (v) => {
+    try {
+      await rtcRequest('live:approveGuest', { liveId, guestId: v.userId });
+      setViewersList(l => l.map(x => (x.userId === v.userId ? { ...x, invited: true } : x)));
+      showToast(tr('Invitación enviada a {name}', { name: v.name }));
+    } catch (e) { showToast(e.message); }
+  };
+  const sendContacts = async () => {
+    if (!picked.size || busy) return;
+    setBusy(true);
+    try {
+      const r = await inviteContacts(liveId, [...picked]);
+      setContacts(l => l.map(x => (picked.has(x.userId) ? { ...x, invited: true } : x)));
+      setPicked(new Set());
+      showToast(r.sent ? tr('Invitación enviada a {n} contactos', { n: r.sent }) : tr('Ya los habías invitado hace poco'));
+    } catch (e) { showToast(e.message); }
+    finally { setBusy(false); }
+  };
+  const toggle = (id) => setPicked(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const initial = (name) => (
+    <div style={{ width: 38, height: 38, borderRadius: '50%', background: gradientFor(name), display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, flexShrink: 0 }}>
+      {(name || '?')[0].toUpperCase()}
+    </div>
+  );
+  const rowStyle = { display: 'flex', alignItems: 'center', gap: 10, padding: '10px 0', borderBottom: '1px solid rgba(255,255,255,0.08)' };
+  return (
+    <div onClick={onClose} style={{ position: 'absolute', inset: 0, zIndex: 20, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'flex-end' }}>
+      <div onClick={e => e.stopPropagation()} style={{ width: '100%', background: '#111827', borderRadius: '22px 22px 0 0', padding: '18px 16px calc(env(safe-area-inset-bottom, 0px) + 16px)',
+                                                   maxHeight: '70vh', display: 'flex', flexDirection: 'column' }}>
+        <p style={{ margin: '0 0 12px', fontSize: 16, fontWeight: 800 }}>{tr('Invitar')}</p>
+        <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+          {[['viewers', tr('Viendo ahora')], ['contacts', tr('Mis contactos')]].map(([id, text]) => (
+            <button key={id} onClick={() => setTab(id)} style={{ ...pill(tab === id ? RED : 'rgba(255,255,255,0.1)'), flex: 1, padding: '9px 0', fontSize: 13 }}>{text}</button>
+          ))}
+        </div>
+        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+          {tab === 'viewers' && <>
+            {viewersList === null && <p style={{ opacity: 0.6, fontSize: 13 }}>{tr('Cargando…')}</p>}
+            {viewersList?.length === 0 && <p style={{ opacity: 0.6, fontSize: 13 }}>{tr('Ahora mismo no hay nadie más viendo tu directo')}</p>}
+            {viewersList?.map(v => (
+              <div key={v.userId} style={rowStyle}>
+                {initial(v.name)}
+                <p style={{ flex: 1, minWidth: 0, margin: 0, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{v.name}</p>
+                {v.invited ? <span style={{ fontSize: 12, opacity: 0.7 }}>{tr('Invitado')}</span>
+                  : <button onClick={() => inviteViewer(v)} style={pill('#22c55e')}>{tr('Invitar a subir')}</button>}
+              </div>
+            ))}
+          </>}
+          {tab === 'contacts' && <>
+            {contacts === null && <p style={{ opacity: 0.6, fontSize: 13 }}>{tr('Cargando…')}</p>}
+            {contacts?.length === 0 && <p style={{ opacity: 0.6, fontSize: 13 }}>{tr('No tienes contactos que puedan ver este directo')}</p>}
+            {contacts?.map(ct => (
+              <div key={ct.userId} onClick={() => !ct.invited && toggle(ct.userId)} style={{ ...rowStyle, cursor: ct.invited ? 'default' : 'pointer' }}>
+                {ct.avatar ? <img src={ct.avatar} alt="" style={{ width: 38, height: 38, borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }} /> : initial(ct.name)}
+                <p style={{ flex: 1, minWidth: 0, margin: 0, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{ct.name}</p>
+                {ct.invited ? <span style={{ fontSize: 12, opacity: 0.7 }}>{tr('Invitado')}</span>
+                  : <span style={{ width: 22, height: 22, borderRadius: 6, border: '2px solid rgba(255,255,255,0.6)', background: picked.has(ct.userId) ? RED : 'transparent',
+                                   display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14 }}>{picked.has(ct.userId) ? '✓' : ''}</span>}
+              </div>
+            ))}
+          </>}
+        </div>
+        {tab === 'contacts' && contacts?.length > 0 && (
+          <button onClick={sendContacts} disabled={!picked.size || busy} style={{ marginTop: 12, padding: 13, borderRadius: 14, border: 'none', background: RED, color: 'white', fontWeight: 800,
+                   fontSize: 15, cursor: picked.size ? 'pointer' : 'default', opacity: picked.size && !busy ? 1 : 0.5 }}>
+            {picked.size ? tr('Enviar invitación ({n})', { n: picked.size }) : tr('Elige a quién invitar')}
+          </button>
+        )}
+      </div>
+    </div>
+  );
 }

@@ -74,9 +74,24 @@ export const readNotifications = () => send('POST', '/social/notifications/read'
 
 // ── Subir fotos y vídeos (como los estados: /chat/upload, en binario) ──
 const MAX_VIDEO = 150 * 1024 * 1024;
-function shrinkImage(file, max = 1600) {
+/**
+ * Foto → JPEG de hasta `max` px. Con createImageBitmap la foto se descodifica fuera del hilo principal (mucho más
+ * rápido en el móvil, 2026-12-03); si no existe o falla, se hace como antes con <img>.
+ */
+export async function scaleImage(file, max = 1600, quality = 0.85) {
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bmp = await createImageBitmap(file);
+      const r = Math.min(1, max / Math.max(bmp.width, bmp.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(bmp.width * r); c.height = Math.round(bmp.height * r);
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      bmp.close?.();
+      const b = await new Promise(res => c.toBlob(res, 'image/jpeg', quality));
+      if (b) return b;
+    } catch { /* se intenta con <img> */ }
+  }
   return new Promise((resolve, reject) => {
-    if (file.type === 'image/gif') return resolve(file);
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
@@ -85,16 +100,26 @@ function shrinkImage(file, max = 1600) {
       c.width = Math.round(img.width * r); c.height = Math.round(img.height * r);
       c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
       URL.revokeObjectURL(url);
-      c.toBlob(b => (b ? resolve(b) : reject(new Error(tr('No se pudo procesar la foto')))), 'image/jpeg', 0.85);
+      c.toBlob(b => (b ? resolve(b) : reject(new Error(tr('No se pudo procesar la foto')))), 'image/jpeg', quality);
     };
     img.onerror = () => { URL.revokeObjectURL(url); reject(new Error(tr('No se pudo leer la foto'))); };
     img.src = url;
   });
 }
-export async function uploadMedia(file) {
+/** Miniatura pequeña para la vista previa (URL que hay que liberar con URL.revokeObjectURL) */
+export async function thumbUrl(file) {
+  try { return URL.createObjectURL(await scaleImage(file, 360, 0.7)); } catch { return URL.createObjectURL(file); }
+}
+/** Foto para subir: los GIF tal cual; el resto, JPEG de hasta 1600 px */
+export function shrinkImage(file, max = 1600) {
+  if (file.type === 'image/gif') return Promise.resolve(file);
+  return scaleImage(file, max, 0.85);
+}
+/** Sube una foto o un vídeo. `ready`: la foto ya preparada (promesa de shrinkImage), si se empezó al elegirla */
+export async function uploadMedia(file, ready) {
   const isVideo = String(file.type).startsWith('video/');
   if (isVideo && file.size > MAX_VIDEO) throw new Error(tr('El vídeo no puede superar 150 MB'));
-  const blob = isVideo ? file : await shrinkImage(file);
+  const blob = isVideo ? file : await (ready || shrinkImage(file));
   const res = await fetch(`${BACKEND}/chat/upload?userId=${enc(me())}`, {
     method: 'POST', headers: { 'Content-Type': (blob.type || 'application/octet-stream').split(';')[0] }, body: blob,
   });

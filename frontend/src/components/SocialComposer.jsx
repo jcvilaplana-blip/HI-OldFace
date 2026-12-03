@@ -11,7 +11,7 @@ import { useAuthStore } from '../store/authStore';
 import { useBackClose } from '../utils/backHandler';
 import * as api from '../utils/social';
 import { listRecordings, saveRecording, formatDuration } from '../utils/directos';
-import { Icon, ChannelAvatar, Sheet } from './SocialUI.jsx';
+import { Icon, ChannelAvatar, Sheet, SocialLogo } from './SocialUI.jsx';
 import { tr } from '../i18n';
 
 const DRAFT_KEY = 'oldface-social-draft';
@@ -54,33 +54,38 @@ export function PublishScreen({ S, onClose, onPosted, onStory, onSearch, onNotes
   const locRef = useRef(null);
   const filesRef = useRef(files);
   filesRef.current = files;
-  useEffect(() => () => filesRef.current.forEach(f => URL.revokeObjectURL(f.url)), []);
+  useEffect(() => () => filesRef.current.forEach(f => f.url && URL.revokeObjectURL(f.url)), []);
   useEffect(() => { if (draft) toast?.(tr('Borrador recuperado')); }, []); // eslint-disable-line
 
   const choose = (accept) => { input.current.accept = accept; input.current.click(); };
+  /**
+   * Varias fotos y vídeos a la vez (2026-12-03): hasta 10 en total. Al publicar, las fotos van juntas en una
+   * publicación y cada vídeo en la suya. Cada foto se prepara (más pequeña) en cuanto se elige y su vista previa es una
+   * miniatura, para que todo vaya rápido.
+   */
   const pick = (e) => {
-    const chosen = [...(e.target.files || [])];
+    const chosen = [...(e.target.files || [])].filter(f => /^(image|video)\//.test(f.type));
     e.target.value = '';
     if (!chosen.length) return;
     setRec(null);
-    const video = chosen.find(f => f.type.startsWith('video/'));
-    if (video) {
-      files.forEach(f => URL.revokeObjectURL(f.url));
-      if (chosen.length > 1 || files.length) toast?.(tr('Un vídeo va solo en su publicación'));
-      setFiles([{ file: video, url: URL.createObjectURL(video), type: 'video' }]);
-      return;
+    const room = Math.max(0, 10 - files.length);
+    if (chosen.length > room) toast?.(tr('Máximo 10 fotos o vídeos a la vez'));
+    const added = chosen.slice(0, room).map(f => (f.type.startsWith('video/')
+      ? { key: `${Date.now()}_${Math.random()}`, file: f, url: URL.createObjectURL(f), type: 'video' }
+      : { key: `${Date.now()}_${Math.random()}`, file: f, url: null, type: 'image', ready: api.shrinkImage(f) }));
+    setFiles(l => [...l, ...added]);
+    for (const it of added) {
+      if (it.type !== 'image') continue;
+      it.ready.catch(() => {});
+      api.thumbUrl(it.file).then(url => setFiles(l => (l.some(x => x.key === it.key) ? l.map(x => (x.key === it.key ? { ...x, url } : x)) : (URL.revokeObjectURL(url), l))));
     }
-    setReel(false);
-    const base = files[0]?.type === 'video' ? [] : files;
-    if (files[0]?.type === 'video') URL.revokeObjectURL(files[0].url);
-    const imgs = chosen.filter(f => f.type.startsWith('image/')).slice(0, 10 - base.length);
-    if (base.length + chosen.length > 10) toast?.(tr('Máximo 10 fotos por publicación'));
-    setFiles([...base, ...imgs.map(f => ({ file: f, url: URL.createObjectURL(f), type: 'image' }))]);
+    if (!added.some(x => x.type === 'video') && !files.some(x => x.type === 'video')) setReel(false);
   };
   const removeAt = (i) => {
-    URL.revokeObjectURL(files[i].url);
-    if (files[i].type === 'video') setReel(false);
-    setFiles(l => l.filter((_, k) => k !== i));
+    if (files[i].url) URL.revokeObjectURL(files[i].url);
+    const left = files.filter((_, k) => k !== i);
+    if (!left.some(x => x.type === 'video')) setReel(false);
+    setFiles(left);
   };
   const setDuration = (url, d) => setFiles(l => l.map(f => (f.url === url ? { ...f, duration: d } : f)));
 
@@ -88,7 +93,7 @@ export function PublishScreen({ S, onClose, onPosted, onStory, onSearch, onNotes
     if (id === 'text') { textRef.current?.focus(); return; }
     if (id === 'photo') { setReel(false); choose('image/*'); return; }
     if (id === 'video') { setReel(false); choose('video/*'); return; }
-    if (id === 'reel') { setReel(true); if (files[0]?.type !== 'video') choose('video/*'); return; }
+    if (id === 'reel') { setReel(true); if (!files.some(f => f.type === 'video')) choose('video/*'); return; }
     if (id === 'recording') {
       setRecs([]);
       listRecordings(user?.id).then(d => setRecs((d.recordings || []).filter(r => r.ownerId === user?.id))).catch(e => { setRecs(null); toast?.(e.message); });
@@ -120,15 +125,32 @@ export function PublishScreen({ S, onClose, onPosted, onStory, onSearch, onNotes
         const title = text.trim().split('\n')[0].slice(0, 120);
         await saveRecording(rec.id, { published: true, visibility, ...(title ? { title } : {}) });
       } else {
-        const urls = [];
-        for (let i = 0; i < files.length; i++) {
-          setProgress(files.length > 1 ? tr('Subiendo {i} de {n}…', { i: i + 1, n: files.length }) : tr('Subiendo…'));
-          urls.push(await api.uploadMedia(files[i].file));
+        // Se suben hasta 3 a la vez
+        const urls = new Array(files.length);
+        let done = 0;
+        const say = () => setProgress(files.length > 1 ? tr('Subiendo {i} de {n}…', { i: Math.min(done + 1, files.length), n: files.length }) : tr('Subiendo…'));
+        say();
+        let next = 0;
+        const worker = async () => {
+          while (next < files.length) {
+            const k = next++;
+            urls[k] = await api.uploadMedia(files[k].file, files[k].ready);
+            done++; say();
+          }
+        };
+        await Promise.all([worker(), worker(), worker()]);
+        // Las fotos juntas en una publicación; cada vídeo, en la suya (los APK de antes solo muestran un vídeo por publicación)
+        const photos = urls.filter((_, k) => files[k].type === 'image');
+        const videos = urls.filter((_, k) => files[k].type === 'video');
+        const groups = [...(photos.length ? [photos] : []), ...videos.map(v => [v])];
+        if (!groups.length) groups.push([]);
+        for (let g = 0; g < groups.length; g++) {
+          setProgress(groups.length > 1 ? tr('Publicando {i} de {n}…', { i: g + 1, n: groups.length }) : tr('Publicando…'));
+          const isVid = videos.includes(groups[g][0]);
+          const r = await api.createPost({ text: text.trim(), media: groups[g], category, visibility, location: location.trim(),
+                                           allowComments, inChannel, reel: reel && isVid });
+          onPosted?.(r.post, r.authors);
         }
-        setProgress(tr('Publicando…'));
-        const r = await api.createPost({ text: text.trim(), media: urls, category, visibility, location: location.trim(),
-                                         allowComments, inChannel, reel: reel && files[0]?.type === 'video' });
-        onPosted?.(r.post, r.authors);
       }
       try { localStorage.removeItem(DRAFT_KEY); } catch { /* sin almacenamiento */ }
       toast?.(tr('¡Publicado!'));
@@ -159,17 +181,21 @@ export function PublishScreen({ S, onClose, onPosted, onStory, onSearch, onNotes
   return (
     <div style={{ position: 'fixed', inset: 0, zIndex: 55, background: S.surface, color: S.text, overflowY: 'auto', paddingTop: 'var(--sat, 0px)',
                   paddingBottom: 'calc(96px + env(safe-area-inset-bottom, 0px))' }}>
-      {/* Cabecera: ✕ · Publicar · buscar y avisos (sin logo) */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px 10px' }}>
-        <button onClick={() => !progress && onClose()} aria-label={tr('Cerrar')} style={{ background: 'none', border: 'none', color: S.text, cursor: 'pointer', padding: 4, display: 'flex' }}>
-          <Icon name="close" size={24} />
-        </button>
-        <span style={{ flex: 1, textAlign: 'center', fontSize: 21, fontWeight: 700, paddingLeft: 48 }}>{tr('Publicar')}</span>
+      {/* Cabecera: logo · buscar y avisos; debajo ✕ · Publicar (como la referencia) */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px 4px' }}>
+        <SocialLogo S={S} onClick={() => !progress && onClose()} />
+        <span style={{ flex: 1 }} />
         <button onClick={onSearch} aria-label={tr('Buscar')} style={roundBtn(S)}><Icon name="search" size={20} /></button>
         <button onClick={onNotes} aria-label={tr('Avisos')} style={{ ...roundBtn(S), position: 'relative' }}>
           <Icon name="bell" size={20} />
           {unread > 0 && <span style={{ position: 'absolute', top: 5, right: 6, width: 9, height: 9, borderRadius: 9, background: S.red, border: `2px solid ${S.surface}` }} />}
         </button>
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '2px 12px 10px' }}>
+        <button onClick={() => !progress && onClose()} aria-label={tr('Cerrar')} style={{ background: 'none', border: 'none', color: S.text, cursor: 'pointer', padding: 4, display: 'flex' }}>
+          <Icon name="close" size={24} />
+        </button>
+        <span style={{ flex: 1, textAlign: 'center', fontSize: 21, fontWeight: 700, paddingRight: 32 }}>{tr('Publicar')}</span>
       </div>
 
       <div style={{ padding: '0 12px', display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -217,14 +243,14 @@ export function PublishScreen({ S, onClose, onPosted, onStory, onSearch, onNotes
               </Thumb>
             )}
             {files.map((f, i) => (
-              <Thumb key={f.url} tile={tile} onRemove={() => removeAt(i)}>
+              <Thumb key={f.key} tile={tile} onRemove={() => removeAt(i)}>
                 {f.type === 'video'
                   ? <video src={f.url} muted playsInline preload="metadata" onLoadedMetadata={e => setDuration(f.url, Math.round(e.currentTarget.duration || 0))} style={{ ...thumbImg, background: '#000' }} />
-                  : <img src={f.url} alt="" style={thumbImg} />}
+                  : f.url ? <img src={f.url} alt="" style={thumbImg} /> : <span style={{ ...thumbImg, display: 'block', background: S.chip }} />}
                 {f.type === 'video' && <PlayBadge duration={f.duration} />}
               </Thumb>
             ))}
-            {!rec && files[0]?.type !== 'video' && files.length < 10 && (
+            {!rec && files.length < 10 && (
               <button onClick={() => choose('image/*,video/*')} style={{ width: tile, aspectRatio: '1 / 1', borderRadius: 12, border: `1.5px dashed ${S.isDark ? 'rgba(255,255,255,0.45)' : '#9AA3B2'}`,
                        background: 'transparent', color: S.text, cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, fontSize: 12.5 }}>
                 <Icon name="plus" size={24} />{tr('Añadir más')}
@@ -276,7 +302,7 @@ export function PublishScreen({ S, onClose, onPosted, onStory, onSearch, onNotes
           {!recs.length && <p style={{ padding: 24, textAlign: 'center', color: S.muted }}>{tr('Todavía no tienes grabaciones de directos')}</p>}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10, padding: 14 }}>
             {recs.map(r => (
-              <button key={r.id} onClick={() => { files.forEach(f => URL.revokeObjectURL(f.url)); setFiles([]); setReel(false); setRec(r); setRecs(null);
+              <button key={r.id} onClick={() => { files.forEach(f => f.url && URL.revokeObjectURL(f.url)); setFiles([]); setReel(false); setRec(r); setRecs(null);
                                                   if (!text.trim() && r.title) setText(r.title); }}
                       style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', color: S.text, cursor: 'pointer', minWidth: 0 }}>
                 <span style={{ position: 'relative', display: 'block', aspectRatio: '16 / 10', borderRadius: 12, overflow: 'hidden', background: '#000' }}>

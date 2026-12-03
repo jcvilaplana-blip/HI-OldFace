@@ -372,9 +372,11 @@ module.exports = function social({ router, authUser, adminAuth, loadJSON, saveJS
     const tab = ['following', 'reels'].includes(req.query.tab) ? req.query.tab : 'foryou';
     const mine = followingOf.get(viewerId) || new Set();
     let list = visiblePosts(viewerId);
+    // Para ti y Siguiendo, por fecha (lo más nuevo arriba, 2026-12-03); Reels, por puntuación
     if (tab === 'following') list = list.filter(p => mine.has(p.userId)).sort(recent);
+    else if (tab === 'foryou') list.sort(recent);
     else {
-      if (tab === 'reels') list = list.filter(isVideo);
+      list = list.filter(isVideo);
       const s = new Map(list.map(p => [p.id, score(p, viewerId)]));
       list.sort((a, b) => s.get(b.id) - s.get(a.id));
     }
@@ -388,9 +390,11 @@ module.exports = function social({ router, authUser, adminAuth, loadJSON, saveJS
     const scope = req.query.scope === 'contacts' ? 'contacts' : 'public';
     const cat = CATEGORIES.includes(req.query.category) ? req.query.category : null;
     const mine = scope === 'contacts' ? contactsOf(viewerId) : null;
-    const base = visiblePosts(viewerId).filter(p => p.userId !== viewerId && (!cat || p.category === cat)
-      && (scope === 'public' ? p.visibility === 'public' : mine.has(p.userId) || isContactOf(p.userId, viewerId)))
-      .sort(recent);
+    // Lo mío también sale (2026-12-03): lo público en "Público" y lo de "Solo mis contactos" en "Privado"
+    const inScope = (p) => (p.userId === viewerId
+      ? (scope === 'public') === (p.visibility === 'public')
+      : scope === 'public' ? p.visibility === 'public' : mine.has(p.userId) || isContactOf(p.userId, viewerId));
+    const base = visiblePosts(viewerId).filter(p => (!cat || p.category === cat) && inScope(p)).sort(recent);
     if (req.query.type === 'video' || req.query.type === 'photo') {
       const want = req.query.type === 'video';
       return res.json(pageOf(base.filter(p => p.media.length && isVideo(p) === want), viewerId, req.query.page));
