@@ -20,6 +20,7 @@ import { tr, LOCALE } from '../i18n';
 import MediaEditor from './MediaEditor.jsx';
 import { editVideo, editedFile, replaceStoryMedia } from '../utils/mediaEdit';
 import { scaleImage } from '../utils/social';
+import { useBackClose } from '../utils/backHandler';
 
 const BACKEND = import.meta.env.VITE_BACKEND_URL || 'http://localhost:3001';
 const BRAND = '#3D5A80';
@@ -105,13 +106,14 @@ export function prefetchStories(userId) {
 
 // ══ Lista ════════════════════════════════════════════════════════════════════
 /** createSignal: cada vez que cambia (> 0) se abre el creador de estados (Publicar → Historia en Social) */
-export default function StatusList({ user, T, isDark, compact = false, onSeeAll, query = '', row = false, accent = BRAND, createSignal = 0 }) {
+export default function StatusList({ user, T, isDark, compact = false, onSeeAll, query = '', row = false, accent = BRAND, createSignal = 0, onCreateHandled }) {
   const cached = storyCache.get(user?.id);
   const [stories, setStories]   = useState(cached?.stories || []);
   const [authors, setAuthors]   = useState(cached?.authors || {});
   const [limits, setLimits]     = useState(cached?.limits || DEFAULT_LIMITS);
   const [creating, setCreating] = useState(false);
-  useEffect(() => { if (createSignal > 0) setCreating(true); }, [createSignal]);
+  // onCreateHandled pone la señal a 0: así no se vuelve a abrir solo al volver a montar la lista (p. ej. Explorar → Para ti)
+  useEffect(() => { if (createSignal > 0) { setCreating(true); onCreateHandled?.(); } }, [createSignal]); // eslint-disable-line
   const [viewer, setViewer]     = useState(null);   // { queue: [userId], ui, idx }
 
   const fetchStories = useCallback(() => {
@@ -205,10 +207,22 @@ export default function StatusList({ user, T, isDark, compact = false, onSeeAll,
     return (
       <>
         <div style={{ display: 'flex', gap: 6, overflowX: 'auto', padding: '0 10px', scrollbarWidth: 'none' }}>
-          {/* Siempre primero "+ Tu historia" (crear); si ya tengo historias, mi círculo va detrás (2026-12-03) */}
-          {bubble('new', tr('Tu historia'), null, () => setCreating(true), null, true)}
-          {mine.length > 0 && bubble('me', tr('Tú'), accent, () => open(user.id, [{ userId: user.id }]),
-            <Avatar name={user?.name} src={user?.avatar || null} size="lg" />)}
+          {/* "Tu historia" (2026-12-06): sin historias → "+" para crear; con historias → ese mismo círculo las muestra y
+              lleva debajo una cámara para añadir más (ya no hay un círculo "Tú" aparte) */}
+          {mine.length > 0 ? (
+            <div key="me" style={{ position: 'relative', flexShrink: 0 }}>
+              {bubble('me', tr('Tu historia'), accent, () => open(user.id, [{ userId: user.id }]),
+                <Thumb story={mine[mine.length - 1]} name={user?.name} avatar={user?.avatar || null} />)}
+              <button onClick={() => !full && setCreating(true)} aria-label={tr('Añadir a tu historia')}
+                style={{ position: 'absolute', right: 0, top: 41, width: 25, height: 25, borderRadius: '50%', padding: 0,
+                         background: accent, border: `2px solid ${isDark ? '#111C31' : '#fff'}`, cursor: full ? 'default' : 'pointer', opacity: full ? 0.5 : 1,
+                         display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box' }}>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z"/><circle cx="12" cy="13" r="4"/>
+                </svg>
+              </button>
+            </div>
+          ) : bubble('new', tr('Tu historia'), null, () => setCreating(true), null, true)}
           {ordered.map(p => bubble(p.userId, p.name.split(' ')[0], p.allSeen ? (isDark ? 'rgba(255,255,255,0.18)' : '#CBD5E1') : accent,
             () => open(p.userId, ordered), <Thumb story={p.latest} name={p.name} avatar={p.avatar} />))}
         </div>
@@ -370,6 +384,8 @@ function StatusCreator({ user, T, isDark, counts, limits, onClose, onPublished }
   const [editIdx, setEditIdx] = useState(null);   // elemento de la lista que se está editando
   const queueRef = useRef(queue);
   queueRef.current = queue;
+  // Atrás de Android: cierra la privacidad o el creador y se queda en la pantalla de debajo (p. ej. Publicar)
+  useBackClose(true, () => { if (showPrivacy) setShowPrivacy(false); else if (!busy) onClose(); });
 
   // Privacidad habitual
   useEffect(() => {
@@ -390,6 +406,9 @@ function StatusCreator({ user, T, isDark, counts, limits, onClose, onPublished }
   const canPhoto = left.total > 0 && left.image > 0;
   const canVideo = left.total > 0 && left.video > 0;
 
+  /** Empieza a subir un archivo en segundo plano (la promesa con su URL se guarda en el elemento de la lista) */
+  const startUpload = (blob) => { const p = uploadFile(blob, user.id); p.catch(() => {}); return p; };
+
   const addFiles = async (files, kind) => {
     setError('');
     const room = Math.max(0, Math.min(left.total, kind === 'image' ? left.image : left.video));
@@ -397,18 +416,19 @@ function StatusCreator({ user, T, isDark, counts, limits, onClose, onPublished }
     if (picked.length > room) setError(kind === 'image'
       ? tr('Solo puedes añadir {room} foto{p1} más (máximo {image} fotos y {total} estados)', { room, p1: room === 1 ? '' : 's', image: limits.image, total: limits.total })
       : tr('Solo puedes añadir {room} vídeo{p1} más (máximo {video} vídeos y {total} estados)', { room, p1: room === 1 ? '' : 's', video: limits.video, total: limits.total }));
-    // Las fotos se preparan todas a la vez y se van añadiendo en orden (antes, una detrás de otra)
+    // Las fotos se preparan todas a la vez y se van añadiendo en orden (antes, una detrás de otra).
+    // Cada una empieza a subirse en cuanto está lista (2026-12-06): al pulsar Publicar ya está subida o casi.
     const chosen = picked.slice(0, room);
     const ready = chosen.map(f => (kind === 'video' ? null : compressImage(f).catch(e => e)));
     for (const [k, f] of chosen.entries()) {
       try {
         if (kind === 'video') {
           if (f.size > MAX_VIDEO_MB * 1024 * 1024) { setError(tr('Un vídeo supera los {MAX_VIDEO_MB} MB y no se ha añadido', { MAX_VIDEO_MB })); continue; }
-          setQueue(q => [...q, { type: 'video', blob: f, preview: URL.createObjectURL(f) }]);
+          setQueue(q => [...q, { type: 'video', blob: f, preview: URL.createObjectURL(f), up: startUpload(f) }]);
         } else {
           const b = await ready[k];
           if (b instanceof Error) throw b;
-          setQueue(q => [...q, { type: 'image', blob: b, preview: URL.createObjectURL(b) }]);
+          setQueue(q => [...q, { type: 'image', blob: b, preview: URL.createObjectURL(b), up: startUpload(b) }]);
         }
       } catch (err) { setError(err.message); }
     }
@@ -421,7 +441,7 @@ function StatusCreator({ user, T, isDark, counts, limits, onClose, onPublished }
     const i = editIdx;
     setQueue(q => q.map((item, k) => {
       if (k !== i) return item;
-      if (item.type === 'image' && result.blob) { URL.revokeObjectURL(item.preview); return { ...item, blob: result.blob, preview: URL.createObjectURL(result.blob) }; }
+      if (item.type === 'image' && result.blob) { URL.revokeObjectURL(item.preview); return { ...item, blob: result.blob, preview: URL.createObjectURL(result.blob), up: startUpload(result.blob) }; }
       if (item.type === 'video') return { ...item, edits: result.edits };
       return item;
     }));
@@ -454,7 +474,8 @@ function StatusCreator({ user, T, isDark, counts, limits, onClose, onPublished }
       const items = [...queue];
       for (let i = 0; i < items.length; i++) {
         setBusy(tr('Subiendo {p0} de {length}…', { p0: i + 1, length: items.length }));
-        let url = await uploadFile(items[i].blob, user.id);
+        // Ya se estaba subiendo desde que se eligió; si aquella subida falló, se intenta otra vez
+        let url = await (items[i].up || Promise.reject()).catch(() => uploadFile(items[i].blob, user.id));
         if (items[i].type === 'video' && items[i].edits) {
           setBusy(tr('Editando el vídeo {p0} de {length}…', { p0: i + 1, length: items.length }));
           url = await editVideo(url, items[i].edits, { discardSource: true });
@@ -676,7 +697,6 @@ function StatusViewer({ user, viewer, setViewer, storiesOf, authors, onChanged, 
   const [editBusy, setEditBusy]   = useState('');
   const timerRef   = useRef(null);
   const markedRef  = useRef(new Set());
-  const historyRef = useRef(false);
 
   const uid = viewer.queue[viewer.ui];
   const list = storiesOf(uid);
@@ -686,18 +706,17 @@ function StatusViewer({ user, viewer, setViewer, storiesOf, authors, onChanged, 
 
   const close = useCallback(() => {
     clearTimeout(timerRef.current);
-    if (historyRef.current) { historyRef.current = false; window.history.back(); }
     onClose();
   }, [onClose]);
 
-  // Atrás de Android cierra el visor
-  useEffect(() => {
-    window.history.pushState({ storyViewer: true }, '');
-    historyRef.current = true;
-    const onPop = () => { if (historyRef.current) { historyRef.current = false; onClose(); } };
-    window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
-  }, []); // eslint-disable-line
+  // Atrás de Android: primero cierra lo abierto dentro del visor y después el visor, y se queda en la pantalla de
+  // debajo (Para ti, Explorar, Estados…). Antes metía una entrada falsa en el historial y en Social acababa en
+  // OldFace (2026-12-06).
+  useBackClose(true, () => {
+    if (confirmDel) setConfirmDel(false);
+    else if (viewersList) setViewersList(null);
+    else close();
+  });
 
   const resetPanel = () => { setReplyText(''); setReplySent(false); setViewersList(null); setPaused(false); };
   const isLast = viewer.idx >= list.length - 1 && !viewer.queue.slice(viewer.ui + 1).some(u => storiesOf(u).length);

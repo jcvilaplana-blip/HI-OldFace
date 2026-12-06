@@ -808,6 +808,15 @@ io.on('connection', (socket) => {
     const live = getLive(liveId);
     if (!(await canWatchLive(live, userId))) throw new Error('No tienes acceso a este directo');
     enterLiveRoom(live);
+    // "Fulano se ha unido" en los comentarios (2026-12-06). Como mucho una vez por minuto y persona (reconexiones)
+    if (userId !== live.hostId) {
+      if (!live.joinNotes) live.joinNotes = new Map();
+      const last = live.joinNotes.get(userId) || 0;
+      if (Date.now() - last > 60_000) {
+        live.joinNotes.set(userId, Date.now());
+        io.to(`live:${live.id}`).emit('live:joined', { liveId: live.id, userId, name: socket.data.name });
+      }
+    }
     return { live: liveState(live) };
   });
 

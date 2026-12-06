@@ -189,7 +189,7 @@ export function SocialLogo({ S, subtitle, onClick }) {
   );
 }
 
-/** Barra inferior de Social: Explorar · Publicar · Mensajes · Mi canal; "Inicio" (vuelve a Para ti) solo si se pasa onHome (Mi canal) */
+/** Barra inferior de Social: Explorar · Publicar · Mensajes · Mi canal; "Inicio" (vuelve a Para ti) solo si se pasa onHome (Mi canal y Publicar) */
 export function BottomBar({ S, active, onHome, onExplore, onPublish, onMessages, onChannel }) {
   const item = (id, icon, label, onClick) => {
     const on = active === id;

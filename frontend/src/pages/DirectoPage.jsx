@@ -2,12 +2,13 @@
  * DirectoPage — Directos en vivo, grabaciones y canal.
  *   · Directos: en vivo y programados que puedo ver (públicos, de mis contactos y los míos).
  *   · Grabaciones: los directos terminados de todos los canales que puedo ver (se graban solos en el servidor).
- *   · Mi canal: mis grabaciones (editar, publicar/ocultar, borrar). Solo si puedo emitir.
+ *   · Grabaciones con la galería y el reproductor de Social (GalleryTile + RecordingPlayer, 2026-12-06).
+ *   · Mi canal (barra de abajo) abre el Mi canal de Social, donde se gestionan mis grabaciones.
  * Emitir: de momento solo las cuentas autorizadas en el Administrador (GET /directos/permissions).
  * Cada directo es Público (cualquier usuario de OldFace) o solo para mis contactos (todos o los que elija). Si tiene
  * precio, cada espectador lo paga (o canjea un código que le mando) para verlo en vivo y su grabación.
  * Aspecto de Social (2026-11-11): "OldFace DIRECTO", "Todos los directos", tarjetas en 2 columnas con Seguir y barra
- * inferior Explorar · Mi canal · Social · OldFace.
+ * inferior Mi canal · Social · OldFace.
  */
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -16,9 +17,10 @@ import { useContacts } from '../hooks/useContacts';
 import { onRtc } from '../utils/rtcClient';
 import { useBackClose } from '../utils/backHandler';
 import { getPermissions, listDirectos, saveDirecto, deleteDirecto, listRecordings, formatMoney } from '../utils/directos';
-import { RecordingsGrid, RecordingFeed, ChannelView } from '../components/LiveRecordings';
+import { ChannelView } from '../components/LiveRecordings';
 import { PaySheet, CodesSheet } from '../components/LivePay';
-import { useSocialTheme, Icon, ChannelAvatar, chip } from '../components/SocialUI.jsx';
+import { useSocialTheme, useToast, Toast, Icon, ChannelAvatar, chip } from '../components/SocialUI.jsx';
+import { RecordingPlayer, GalleryTile, GalleryGrid } from '../components/SocialPlayer.jsx';
 import { DirectoBrand, gradientFor } from './DirectoLivePage.jsx';
 import * as social from '../utils/social';
 import { tr, LOCALE } from '../i18n';
@@ -47,7 +49,7 @@ export default function DirectoPage() {
   const navigate   = useNavigate();
   const { user }   = useAuthStore();
   const [canCreate, setCanCreate] = useState(false);
-  const [tab, setTab]             = useState('live');      // live | recordings | mine
+  const [tab, setTab]             = useState('live');      // live | recordings
 
   const [directos, setDirectos]     = useState([]);
   const [loading,  setLoading]      = useState(true);
@@ -150,7 +152,16 @@ export default function DirectoPage() {
     catch (e) { setError(e.message); }
   };
 
-  const tabs = [['live', tr('En vivo ahora')], ['recordings', tr('Grabaciones')], ...(canCreate ? [['mine', tr('Mi canal')]] : [])];
+  // "Mi canal" ya no va arriba: está en la barra de abajo y abre el Mi canal de Social (2026-12-06)
+  const tabs = [['live', tr('En vivo ahora')], ['recordings', tr('Grabaciones')]];
+  const myChannel = () => navigate(`/social/canal/${encodeURIComponent(user?.id || '')}`);
+  const [toastText, toast] = useToast();
+  const [followedRec, setFollowedRec] = useState({});   // ownerId → true (seguido desde Grabaciones)
+  const followOwner = async (r) => {
+    try { await social.follow(r.ownerId); setFollowedRec(f => ({ ...f, [r.ownerId]: true })); toast(tr('Ahora sigues a {name}', { name: r.ownerName })); }
+    catch (e) { toast(e.message); }
+  };
+  const shownRecs = recs.filter(r => !q || `${r.title || ''} ${r.ownerName || ''}`.toLowerCase().includes(q));
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100dvh', background: S.bg, color: S.text }}>
@@ -269,22 +280,28 @@ export default function DirectoPage() {
           </>
         )}
 
-        {/* ── Grabaciones de todos los canales que puedo ver (2 columnas, 9:16) ── */}
+        {/* ── Grabaciones de todos los canales que puedo ver: la misma galería y el mismo reproductor que en Social ── */}
         {tab === 'recordings' && (
-          <RecordingsGrid recordings={recs} loading={recsLoading}
-            emptyText={tr('Todavía no hay grabaciones de directos')}
-            onOpen={(list, index) => setFeed({ list, index })} />
+          <>
+            {recsLoading && !recs.length && <p style={{ padding: '0 14px', color: S.muted }}>{tr('Cargando…')}</p>}
+            {!recsLoading && !shownRecs.length && (
+              <p style={{ padding: '0 14px', color: S.muted, fontSize: 14 }}>{q ? tr('Ningún directo coincide con «{q}»', { q: query.trim() }) : tr('Todavía no hay grabaciones de directos')}</p>
+            )}
+            <GalleryGrid>
+              {shownRecs.map((r, i) => (
+                <GalleryTile key={r.id} S={S} thumb={r.poster} duration={r.duration} locked={r.locked}
+                  avatar={{ name: r.ownerName, avatar: r.ownerAvatar }} name={r.ownerName} sub={r.title} onClick={() => setFeed({ list: shownRecs, index: i })}
+                  onFollow={r.ownerId && r.ownerId !== user?.id && !r.ownerFollowed && !followedRec[r.ownerId] ? () => followOwner(r) : null} />
+              ))}
+            </GalleryGrid>
+          </>
         )}
-
-        {/* ── Mi canal ── */}
-        {tab === 'mine' && user?.id && <ChannelView ownerId={user.id} embedded />}
       </div>
 
-      {/* Barra inferior: Explorar · Mi canal · Social · OldFace */}
+      {/* Barra inferior: Mi canal · Social · OldFace (2026-12-06: sin Explorar) */}
       <div style={{ position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 40, background: S.surface, borderTop: `1px solid ${S.border}`, display: 'flex', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
         {[
-          ['explore', <Icon name="compass" size={25} stroke={1.9} />, tr('Explorar'), () => setTab('live'), tab !== 'mine'],
-          ['channel', <Icon name="user" size={25} stroke={1.9} />, tr('Mi canal'), () => (canCreate ? setTab('mine') : navigate(`/social/canal/${encodeURIComponent(user?.id || '')}`)), tab === 'mine'],
+          ['channel', <Icon name="user" size={25} stroke={1.9} />, tr('Mi canal'), myChannel, false],
           ['social', <img src="/logo-oldface.png" alt="" style={{ width: 26, height: 26, objectFit: 'contain', filter: 'hue-rotate(140deg) saturate(1.6)' }} />, tr('Social'), () => navigate('/social'), false],
           ['oldface', <img src="/logo-oldface.png" alt="" style={{ width: 26, height: 26, objectFit: 'contain' }} />, 'OldFace', () => navigate('/'), false],
         ].map(([id, icon, label, onClick, on]) => (
@@ -314,9 +331,11 @@ export default function DirectoPage() {
       )}
 
       {quickLive && <QuickLiveSheet busy={goingLive} onClose={() => setQuickLive(false)} onChoose={goLiveNow} />}
-      {feed && <RecordingFeed recordings={feed.list} startIndex={feed.index} onClose={() => setFeed(null)}
-        onOpenChannel={(id) => { setFeed(null); setChannel(id); }}
-        onChanged={(r) => setRecs(l => l.map(x => (x.id === r.id ? r : x)))} />}
+      {feed && <RecordingPlayer S={S} list={feed.list} index={feed.index} lives={liveNow} toast={toast} onClose={() => setFeed(null)}
+        onOpenChannel={(id) => { setFeed(null); navigate(`/social/canal/${encodeURIComponent(id)}`); }}
+        onOpenLive={(d) => { setFeed(null); watch(d); }}
+        onChanged={(r) => setRecs(l => l.map(x => (x.id === r.id ? { ...x, ...r } : x)))} />}
+      <Toast text={toastText} />
       {channel && <ChannelView ownerId={channel} onClose={() => setChannel(null)} />}
       {paying && <PaySheet kind="directo" id={paying.id} price={paying.price} title={paying.title} ownerName={paying.creatorName}
         onClose={() => setPaying(null)}

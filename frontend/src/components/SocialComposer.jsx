@@ -12,6 +12,8 @@ import { useBackClose } from '../utils/backHandler';
 import * as api from '../utils/social';
 import { listRecordings, saveRecording, formatDuration } from '../utils/directos';
 import { Icon, ChannelAvatar, Sheet, SocialLogo } from './SocialUI.jsx';
+import MediaEditor from './MediaEditor.jsx';
+import { editVideo } from '../utils/mediaEdit';
 import { tr } from '../i18n';
 
 const DRAFT_KEY = 'oldface-social-draft';
@@ -58,6 +60,29 @@ export function PublishScreen({ S, onClose, onPosted, onStory, onSearch, onNotes
   useEffect(() => { if (draft) toast?.(tr('Borrador recuperado')); }, []); // eslint-disable-line
 
   const choose = (accept) => { input.current.accept = accept; input.current.click(); };
+  /** Sube en segundo plano (la promesa con la URL se guarda en el elemento) */
+  const startUpload = (file, ready) => { const p = api.uploadMedia(file, ready); p.catch(() => {}); return p; };
+
+  // ── Editar antes de publicar (como en Estado): foto → JPEG nuevo · vídeo → recorte, giro, sonido… en el servidor ──
+  const [editing, setEditing] = useState(null);      // { key, type, src }
+  const openEditor = (f) => setEditing({ key: f.key, type: f.type, src: URL.createObjectURL(f.file) });
+  const closeEditor = () => { if (editing) URL.revokeObjectURL(editing.src); setEditing(null); };   // Atrás: lo hace MediaEditor
+  const applyEdit = async (result) => {
+    const ed = editing;
+    closeEditor();
+    if (ed.type === 'image' && result.blob) {
+      const blob = result.blob;
+      const ready = Promise.resolve(blob);
+      const url = await api.thumbUrl(blob);
+      setFiles(l => l.map(f => {
+        if (f.key !== ed.key) return f;
+        if (f.url) URL.revokeObjectURL(f.url);
+        return { ...f, file: blob, ready, url, edited: true, up: startUpload(blob, ready) };
+      }));
+    } else if (ed.type === 'video') {
+      setFiles(l => l.map(f => (f.key === ed.key ? { ...f, edits: result.edits, edited: !!result.edits } : f)));
+    }
+  };
   /**
    * Varias fotos y vídeos a la vez (2026-12-03): hasta 10 en total. Al publicar, las fotos van juntas en una
    * publicación y cada vídeo en la suya. Cada foto se prepara (más pequeña) en cuanto se elige y su vista previa es una
@@ -70,9 +95,11 @@ export function PublishScreen({ S, onClose, onPosted, onStory, onSearch, onNotes
     setRec(null);
     const room = Math.max(0, 10 - files.length);
     if (chosen.length > room) toast?.(tr('Máximo 10 fotos o vídeos a la vez'));
+    // Cada foto o vídeo empieza a subirse en cuanto se elige (2026-12-06): al pulsar Publicar ya está subido o casi
     const added = chosen.slice(0, room).map(f => (f.type.startsWith('video/')
       ? { key: `${Date.now()}_${Math.random()}`, file: f, url: URL.createObjectURL(f), type: 'video' }
-      : { key: `${Date.now()}_${Math.random()}`, file: f, url: null, type: 'image', ready: api.shrinkImage(f) }));
+      : { key: `${Date.now()}_${Math.random()}`, file: f, url: null, type: 'image', ready: api.shrinkImage(f) }))
+      .map(it => ({ ...it, up: startUpload(it.file, it.ready) }));
     setFiles(l => [...l, ...added]);
     for (const it of added) {
       if (it.type !== 'image') continue;
@@ -99,7 +126,8 @@ export function PublishScreen({ S, onClose, onPosted, onStory, onSearch, onNotes
       listRecordings(user?.id).then(d => setRecs((d.recordings || []).filter(r => r.ownerId === user?.id))).catch(e => { setRecs(null); toast?.(e.message); });
       return;
     }
-    if (id === 'story') { onClose(); onStory?.(); }
+    // Historia: el creador de estados se abre ENCIMA de Publicar; Atrás vuelve aquí (2026-12-06)
+    if (id === 'story') onStory?.();
   };
   const insert = (s) => {
     const el = textRef.current;
@@ -134,7 +162,9 @@ export function PublishScreen({ S, onClose, onPosted, onStory, onSearch, onNotes
         const worker = async () => {
           while (next < files.length) {
             const k = next++;
-            urls[k] = await api.uploadMedia(files[k].file, files[k].ready);
+            // Ya se estaba subiendo desde que se eligió; si aquella subida falló, se intenta otra vez
+            urls[k] = await (files[k].up || Promise.reject()).catch(() => api.uploadMedia(files[k].file, files[k].ready));
+            if (files[k].type === 'video' && files[k].edits) urls[k] = await editVideo(urls[k], files[k].edits, { discardSource: true });
             done++; say();
           }
         };
@@ -243,7 +273,7 @@ export function PublishScreen({ S, onClose, onPosted, onStory, onSearch, onNotes
               </Thumb>
             )}
             {files.map((f, i) => (
-              <Thumb key={f.key} tile={tile} onRemove={() => removeAt(i)}>
+              <Thumb key={f.key} tile={tile} onRemove={() => removeAt(i)} onEdit={progress ? null : () => openEditor(f)} edited={f.edited}>
                 {f.type === 'video'
                   ? <video src={f.url} muted playsInline preload="metadata" onLoadedMetadata={e => setDuration(f.url, Math.round(e.currentTarget.duration || 0))} style={{ ...thumbImg, background: '#000' }} />
                   : f.url ? <img src={f.url} alt="" style={thumbImg} /> : <span style={{ ...thumbImg, display: 'block', background: S.chip }} />}
@@ -297,6 +327,8 @@ export function PublishScreen({ S, onClose, onPosted, onStory, onSearch, onNotes
         </div>
       </div>
 
+      {editing && <MediaEditor kind={editing.type} src={editing.src} onCancel={closeEditor} onDone={applyEdit} />}
+
       {recs && (
         <Sheet S={S} onClose={() => setRecs(null)} title={tr('Elige una grabación')}>
           {!recs.length && <p style={{ padding: 24, textAlign: 'center', color: S.muted }}>{tr('Todavía no tienes grabaciones de directos')}</p>}
@@ -325,10 +357,16 @@ const roundBtn = (S) => ({ width: 40, height: 40, borderRadius: '50%', border: '
 const iconBtn = { background: 'none', border: 'none', cursor: 'pointer', padding: 0, color: 'inherit', display: 'flex', alignItems: 'center', justifyContent: 'center' };
 const thumbImg = { width: '100%', height: '100%', objectFit: 'cover', borderRadius: 12, display: 'block' };
 
-function Thumb({ tile, onRemove, children }) {
+function Thumb({ tile, onRemove, onEdit, edited, children }) {
   return (
     <div style={{ position: 'relative', width: tile, aspectRatio: '1 / 1' }}>
       {children}
+      {onEdit && (
+        <button onClick={onEdit} aria-label={tr('Editar')} style={{ position: 'absolute', top: 4, left: 4, width: 24, height: 24, borderRadius: '50%', border: '1.5px solid #fff',
+                 background: edited ? '#22C55E' : 'rgba(0,0,0,0.75)', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0 }}>
+          <Icon name="edit" size={12} color="#fff" stroke={2.6} />
+        </button>
+      )}
       <button onClick={onRemove} aria-label={tr('Quitar')} style={{ position: 'absolute', top: 4, right: 4, width: 22, height: 22, borderRadius: '50%', border: '1.5px solid #fff',
                background: 'rgba(0,0,0,0.75)', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0 }}>
         <Icon name="close" size={12} color="#fff" stroke={3} />

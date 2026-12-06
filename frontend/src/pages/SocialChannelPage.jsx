@@ -3,7 +3,7 @@
  *   · Cabecera (logo, buscar, avisos, ⋮) · portada (Editar portada) · foto (cámara) · nombre, @usuario y descripción.
  *   · Mío: Editar canal · Administrar canal (ganancias, directos, guardados, bloqueados) · Iniciar directo (si puede emitir).
  *     De otro: Seguir y campana.
- *   · Seguidores · Publicaciones · Visualizaciones (· Ganancias, solo en el mío).
+ *   · Seguidores · Publicaciones · Visualizaciones (las ganancias, dentro de Administrar canal).
  *   · Mis contenidos: Todas · Vídeos · Fotos · Textos · Reels · Mis directos (grabaciones y directos), cuadrícula de 3 con ⋮.
  * Solo se ve lo que el servidor deja ver (públicos y, si soy su contacto, lo de "Solo mis contactos").
  */
@@ -12,7 +12,7 @@ import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
 import { useBackClose } from '../utils/backHandler';
 import * as api from '../utils/social';
-import { listDirectos, listRecordings, getPermissions, getEarnings, formatMoney, formatDuration } from '../utils/directos';
+import { listDirectos, listRecordings, getPermissions, formatDuration } from '../utils/directos';
 import { RecordingEditSheet } from '../components/LiveRecordings';
 import { RecordingPlayer } from '../components/SocialPlayer.jsx';
 import { PaySheet, EarningsSheet } from '../components/LivePay';
@@ -38,7 +38,6 @@ export default function SocialChannelPage() {
   const [recs, setRecs] = useState([]);
   const [lives, setLives] = useState([]);
   const [canLive, setCanLive] = useState(false);      // ¿mi cuenta puede emitir directos?
-  const [earned, setEarned] = useState(null);         // ganancias de mis directos de pago
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
@@ -80,7 +79,6 @@ export default function SocialChannelPage() {
     listDirectos().then(l => setLives(l.filter(d => d.creatorId === c.userId && d.status !== 'ended'))).catch(() => setLives([]));
     if (c.isMe) {
       getPermissions().then(p => setCanLive(!!p.canBroadcast)).catch(() => setCanLive(false));
-      getEarnings().then(e => setEarned(e.earned || 0)).catch(() => setEarned(0));
     }
   }, []);
 
@@ -213,7 +211,6 @@ export default function SocialChannelPage() {
               </div>
               {isMe && (
                 <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
-                  <button onClick={() => setEditOpen(true)} style={smallBtn(false)}><Icon name="edit" size={13} />{tr('Editar canal')}</button>
                   <button onClick={() => setAdminOpen(true)} style={smallBtn(true)}><Icon name="gear" size={13} />{tr('Administrar canal')}</button>
                 </div>
               )}
@@ -236,13 +233,13 @@ export default function SocialChannelPage() {
               <p style={{ flex: 1, margin: 0, fontSize: 13.5, lineHeight: 1.45, whiteSpace: 'pre-wrap', color: ch.bio ? S.text : S.muted }}>
                 {ch.bio || (isMe ? tr('Añade una descripción en Editar canal') : '')}
               </p>
-              {isMe && <button onClick={() => setEditOpen(true)} aria-label={tr('Editar canal')} style={{ background: 'none', border: 'none', color: S.text, cursor: 'pointer', padding: 0 }}><Icon name="edit" size={17} /></button>}
+              {/* "Editar canal" aquí, debajo de Administrar canal (2026-12-06: así el nombre y el @ tienen más sitio) */}
+              {isMe && <button onClick={() => setEditOpen(true)} style={smallBtn(false)}><Icon name="edit" size={13} />{tr('Editar canal')}</button>}
             </div>
             <div style={{ display: 'flex', marginTop: 12 }}>
               <Stat S={S} n={api.compact(ch.followers)} text={tr('Seguidores')} onClick={() => setListOf('followers')} />
               <Stat S={S} n={api.compact(ch.posts)} text={tr('Publicaciones')} border onClick={() => setFilter('all')} />
               <Stat S={S} n={api.compact(ch.views)} text={tr('Visualizaciones')} border />
-              {isMe && <Stat S={S} n={earned == null ? '…' : formatMoney(earned)} text={<>{tr('Ganancias')} <Icon name="info" size={12} /></>} border onClick={() => setEarningsOpen(true)} />}
             </div>
             {isMe && canLive && (
               <button onClick={() => navigate('/directo')} style={{ width: '100%', marginTop: 14, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12, padding: '13px 0',
@@ -301,12 +298,12 @@ export default function SocialChannelPage() {
         onEarnings={() => setEarningsOpen(true)} onBlocked={() => setBlockedOpen(true)} onDirectos={() => navigate('/directo')} />}
       {editOpen && ch && <EditChannelSheet S={S} ch={ch} user={user} toast={toast} onClose={() => setEditOpen(false)} onSaved={(c) => setCh(x => ({ ...x, ...c }))} />}
       {composer && <PublishScreen S={S} toast={toast} onClose={() => setComposer(false)}
-        onStory={() => navigate('/social', { state: { story: true } })} onSearch={() => navigate('/social', { state: { search: true } })}
+        onStory={() => navigate('/social', { state: { story: true, publish: true } })} onSearch={() => navigate('/social', { state: { search: true } })}
         onNotes={() => navigate('/social', { state: { notes: true } })}
         onPosted={(post, a) => { if (isMe) { setPosts(l => [post, ...(l || [])]); setAuthors(x => ({ ...x, ...a })); } }} />}
       {savedOpen && <SavedSheet S={S} toast={toast} onClose={() => setSavedOpen(false)} onOpenPost={(post, a) => { setSavedOpen(false); setDetail({ post, authors: a }); }} />}
       {blockedOpen && <BlockedSheet S={S} toast={toast} onClose={() => setBlockedOpen(false)} />}
-      {earningsOpen && <EarningsSheet onClose={() => { setEarningsOpen(false); getEarnings().then(e => setEarned(e.earned || 0)).catch(() => {}); }} />}
+      {earningsOpen && <EarningsSheet onClose={() => setEarningsOpen(false)} />}
       {recEdit && <RecordingEditSheet rec={recEdit} onClose={() => setRecEdit(null)}
         onSaved={(r) => { setRecs(l => l.map(x => (x.id === r.id ? { ...x, ...r } : x))); setRecEdit(null); }}
         onDeleted={(id) => { setRecs(l => l.filter(x => x.id !== id)); setRecEdit(null); }} />}

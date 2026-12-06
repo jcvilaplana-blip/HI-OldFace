@@ -189,6 +189,11 @@ function DirectoLive() {
       onRtc('live:chat',    (p) => { if (mine(p)) setChat(c => [...c.slice(-99), p.msg]); }),
       onRtc('live:like',    (p) => { if (mine(p)) { setLikes(p.likes); if (p.from !== user?.id) spawnHearts(p.n || 1); } }),
       onRtc('live:viewers', (p) => { if (mine(p)) setViewers(p.viewers); }),
+      // "Fulano se ha unido" (2026-12-06): línea propia en los comentarios (solo en esta pantalla, no se guarda)
+      onRtc('live:joined',  (p) => {
+        if (!mine(p) || p.userId === user?.id) return;
+        setChat(c => [...c.slice(-99), { id: `join_${p.userId}_${Date.now()}`, joined: true, userId: p.userId, name: p.name || tr('Alguien') }]);
+      }),
       onRtc('live:guests',  (p) => { if (mine(p)) setGuests(p.guests || []); }),
       onRtc('live:ended',   (p) => { if (mine(p)) { cleanup(); setStatus('ended'); } }),
       onRtc('live:hostAway', (p) => { if (mine(p)) setHostAway(true); }),
@@ -435,7 +440,7 @@ function DirectoLive() {
         <div style={{ display: 'flex', gap: 8, padding: '0 14px 4px', alignItems: 'center' }}>
           {/* El anfitrión ve el total de corazones pero no se los pone a sí mismo */}
           <button onClick={isHost ? undefined : like} style={{ ...chipBtn, cursor: isHost ? 'default' : 'pointer' }}><span style={{ color: RED }}>❤</span> {social.compact(likes)}</button>
-          <button onClick={() => setFull(true)} style={chipBtn}><Icon name="comment" size={16} /> {chat.length}</button>
+          <button onClick={() => setFull(true)} style={chipBtn}><Icon name="comment" size={16} /> {chat.filter(m => !m.joined).length}</button>
           <button onClick={share} style={chipBtn}><Icon name="share" size={16} /> {tr('Compartir')}</button>
           <span style={{ flex: 1 }} />
           <button onClick={() => { setFull(true); setMenuOpen(true); }} aria-label={tr('Más opciones')} style={{ ...chipBtn, padding: '8px 10px' }}><Icon name="dots" size={16} stroke={3} /></button>
@@ -481,7 +486,7 @@ function DirectoLive() {
     </button>
   );
   const sideBtn = (key, icon, label, onPress, off) => roundLabeled(key, icon, label, onPress, { border: 'none', off });
-  const hostBar = isHost;   // anfitrión: Invitar · Solicitudes · Más · Finalizar abajo, con sus nombres
+  const hostBar = isHost;   // anfitrión: abajo el comentario y Finalizar (2026-12-06)
 
   return (
     <div style={{ position: 'fixed', inset: 0, background: multi ? '#0B1020' : '#000', zIndex: 50, overflow: 'hidden', color: 'white' }}>
@@ -545,7 +550,10 @@ function DirectoLive() {
             micOn ? tr('Micrófono') : tr('Sin micro'), toggleMic, !micOn)}
           {sideBtn('cam', svg(camOn ? 'M23 7l-7 5 7 5zM1 5h15v14H1z' : 'M1 1l22 22M16 16v1a2 2 0 01-2 2H3a2 2 0 01-2-2V7a2 2 0 012-2h2m5.7 0H14a2 2 0 012 2v3.3l1 1L23 7v10'),
             camOn ? tr('Cámara') : tr('Sin cámara'), toggleCam, !camOn)}
-          {isHost && sideBtn('invite', svg('M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2M9 11a4 4 0 100-8 4 4 0 000 8zM23 21v-2a4 4 0 00-3-3.9M16 3.1a4 4 0 010 7.8'), tr('Invitar'), () => setInviteOpen(true))}
+          {isHost && sideBtn('invite', svg('M15 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2M8 11a4 4 0 100-8 4 4 0 000 8zM17 11l3 3-3 3M20 14h-6'), tr('Invitar'), () => setInviteOpen(true))}
+          {/* Solicitudes aquí, entre Invitar y Compartir (2026-12-06: la barra de escribir tiene más sitio) */}
+          {isHost && roundLabeled('req', svg('M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2M9 11a4 4 0 100-8 4 4 0 000 8zM23 21v-2a4 4 0 00-3-3.9M16 3.1a4 4 0 010 7.8'), tr('Solicitudes'),
+            () => setShowRequests(true), { border: 'none', badge: requests.length })}
           {sideBtn('share', svg('M15 5l6 6-6 6M21 11H10a7 7 0 00-7 7v1'), tr('Compartir'), share)}
         </div>
       )}
@@ -556,7 +564,13 @@ function DirectoLive() {
         maxHeight: multi ? '26vh' : '36vh', overflowY: 'auto', zIndex: 5, scrollbarWidth: 'none',
         WebkitMaskImage: 'linear-gradient(transparent, black 16%)', maskImage: 'linear-gradient(transparent, black 16%)',
       }}>
-        {chat.map(m => (
+        {chat.map(m => (m.joined ? (
+          <div key={m.id} style={{ margin: '0 0 8px' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: 'rgba(0,0,0,0.38)', borderRadius: 14, padding: '4px 11px', fontSize: 13, opacity: 0.95 }}>
+              <span style={{ fontWeight: 600, color: nameColor(m.name) }}>{m.name}</span>{tr('se ha unido')} 👋
+            </span>
+          </div>
+        ) : (
           <div key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '0 0 8px' }}>
             <span style={{ width: 34, height: 34, borderRadius: '50%', flexShrink: 0, background: gradientFor(m.name), display: 'flex', alignItems: 'center', justifyContent: 'center',
                            fontWeight: 800, fontSize: 14, border: '2px solid rgba(255,255,255,0.85)' }}>{(m.name || '?')[0].toUpperCase()}</span>
@@ -565,7 +579,7 @@ function DirectoLive() {
               {m.text}
             </span>
           </div>
-        ))}
+        )))}
         <div ref={chatEndRef} />
       </div>
 
@@ -594,12 +608,8 @@ function DirectoLive() {
             </button>
           )}
         </div>
+        {/* Anfitrión: solo Finalizar (Invitar y Solicitudes, en la columna derecha; Más, en el ⋮ de arriba) */}
         {hostBar && <>
-          {roundLabeled('invite', svg('M15 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2M8 11a4 4 0 100-8 4 4 0 000 8zM17 11l3 3-3 3M20 14h-6'), tr('Invitar'), () => setInviteOpen(true))}
-          {roundLabeled('req', svg('M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2M9 11a4 4 0 100-8 4 4 0 000 8zM23 21v-2a4 4 0 00-3-3.9M16 3.1a4 4 0 010 7.8'), tr('Solicitudes'),
-            () => setShowRequests(true), { badge: requests.length })}
-          {roundLabeled('more', <svg width="20" height="20" viewBox="0 0 24 24" fill="white"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>,
-            tr('Más'), () => setMenuOpen(true))}
           {roundLabeled('end', <span style={{ width: 16, height: 16, borderRadius: 3, background: 'white' }} />, tr('Finalizar'), () => setConfirmEnd(true),
             { bg: RED, border: 'none', size: 52 })}
         </>}

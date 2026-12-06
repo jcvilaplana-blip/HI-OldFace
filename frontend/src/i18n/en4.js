@@ -170,4 +170,7 @@ export default {
   "Elige a quién invitar": "Choose who to invite",
   "¿Finalizar el directo?": "End the live?",
   "Comentar…": "Comment…",
+  "Añadir a tu historia": "Add to your story",
+  "se ha unido": "joined",
+  "Alguien": "Someone",
 };

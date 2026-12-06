@@ -227,7 +227,7 @@ export function RecordingPlayer({ S, list, index = 0, lives = [], toast, onClose
                  thumb={d.creatorAvatar} name={d.creatorName} sub={d.title} locked={d.locked} price={d.price} />
       ))}
       {others.map(({ x, i }) => (
-        <ListRow key={x.id} S={S} onClick={() => { setIdx(i); listRef.current?.scrollTo?.({ top: 0 }); }} thumb={x.poster} duration={x.duration} views={x.views}
+        <ListRow key={x.id} S={S} onClick={() => setIdx(i)} thumb={x.poster} duration={x.duration} views={x.views}
                  name={x.ownerName} sub={x.title} locked={x.locked} price={x.price} />
       ))}
       <div style={{ height: 'calc(24px + env(safe-area-inset-bottom, 0px))' }} />
@@ -289,3 +289,36 @@ function FullIcon({ exit = false }) {
     </svg>
   );
 }
+
+/**
+ * Galería de directos (2 columnas), la de Social y la de Directo (2026-12-06, se movió aquí para usarla en las dos):
+ * miniatura (EN VIVO y 👁, o duración) con la foto de quien emite; debajo nombre, título y Seguir.
+ */
+export function GalleryTile({ S, live, thumb, badge, viewers, duration, locked, avatar, name, sub, onClick, onFollow }) {
+  return (
+    <div style={{ minWidth: 0 }}>
+      <div onClick={onClick} style={{ position: 'relative', aspectRatio: '16 / 11', borderRadius: 12, overflow: 'hidden', cursor: 'pointer',
+                                       background: live ? 'linear-gradient(135deg,#7A1030,#F0174B 55%,#FF8A3D)' : '#000' }}>
+        {thumb && <img src={thumb} alt="" loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block',
+                                                                  filter: locked ? 'blur(6px)' : live ? 'blur(2px) brightness(0.85)' : 'none', transform: live ? 'scale(1.08)' : 'none' }} />}
+        {badge && <span style={{ position: 'absolute', left: 6, top: 6, background: RED, color: '#fff', fontSize: 11.5, fontWeight: 600, padding: '3px 7px', borderRadius: 6 }}>{badge}</span>}
+        {viewers != null && <span style={{ position: 'absolute', right: 6, top: 6, background: 'rgba(0,0,0,0.6)', color: '#fff', fontSize: 11.5, padding: '3px 7px', borderRadius: 6,
+                                           display: 'flex', alignItems: 'center', gap: 3 }}><Icon name="eye" size={13} />{social.compact(viewers)}</span>}
+        {duration ? <span style={{ position: 'absolute', right: 6, bottom: 6, background: 'rgba(0,0,0,0.7)', color: '#fff', fontSize: 11.5, padding: '2px 6px', borderRadius: 5 }}>{formatDuration(duration)}</span> : null}
+        {locked && <span style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name="lock" size={26} color="#fff" /></span>}
+        <span style={{ position: 'absolute', left: 6, bottom: 6, border: '1.5px solid #fff', borderRadius: '50%', display: 'flex' }}><ChannelAvatar author={avatar} size={26} /></span>
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6 }}>
+        <div onClick={onClick} style={{ flex: 1, minWidth: 0, cursor: 'pointer' }}>
+          <p style={{ margin: 0, fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{name}</p>
+          <p style={{ margin: 0, fontSize: 12, color: S.sub, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{sub}</p>
+        </div>
+        {onFollow && <button onClick={onFollow} style={{ background: RED, color: '#fff', border: 'none', borderRadius: 999, padding: '5px 11px', fontSize: 12, fontWeight: 600, cursor: 'pointer', flexShrink: 0 }}>{tr('Seguir')}</button>}
+      </div>
+    </div>
+  );
+}
+
+export const GalleryGrid = ({ children }) => (
+  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '14px 10px', padding: '0 14px' }}>{children}</div>
+);
