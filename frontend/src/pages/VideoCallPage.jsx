@@ -8,7 +8,8 @@
  *  - cleanedRef previene doble llamada a doCleanup
  */
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { useParams, useLocation, useNavigate } from 'react-router-dom';
+import { useParams, useLocation } from 'react-router-dom';
+import { useCallNavigate, useMinimizeCall, useCallInfo } from '../components/CallLayer.jsx';
 import { useAuthStore }  from '../store/authStore';
 import { useCallStore }  from '../store/callStore';
 import { useChatStore }  from '../store/chatStore';
@@ -27,7 +28,9 @@ const BACKEND = import.meta.env.VITE_BACKEND_URL || 'http://localhost:3001';
 export default function VideoCallPage() {
   const { userId }  = useParams();
   const { state }   = useLocation();
-  const navigate    = useNavigate();
+  // navigate(-1) = la llamada terminó (CallLayer cierra la pantalla; si estaba minimizada, sigo donde estaba)
+  const navigate    = useCallNavigate();
+  const minimize    = useMinimizeCall();
   const { user }    = useAuthStore();
   const {
     callRejected, clearCallRejected,
@@ -348,6 +351,10 @@ export default function VideoCallPage() {
   };
   const fmt = (s) => `${Math.floor(s / 60).toString().padStart(2, '0')}:${(s % 60).toString().padStart(2, '0')}`;
   const shareOk = canShareScreen();
+  // Burbuja de la videollamada minimizada: nombre, tiempo y el vídeo del otro
+  const firstRemote = remotes.find(r => !r.videoOff) || null;
+  useCallInfo({ title: remotes.length > 1 ? tr('Videollamada') : calleeName, startedAt: uiStatus === 'active' ? startTimeRef.current : null,
+                stream: firstRemote ? firstRemote.stream : null });
 
   // ─────────────────────────────────────────────────────────────────────────
   return (
@@ -462,8 +469,9 @@ export default function VideoCallPage() {
           background: 'linear-gradient(rgba(3,11,31,0.75), transparent)',
           display: 'flex', alignItems: 'center', gap: 10,
         }}>
-          <button onClick={handleCancel} aria-label={tr('Colgar')} title={tr('Colgar')} style={headBtn()}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+          {/* Minimizar: la videollamada sigue y se puede chatear (antes esta flecha colgaba) */}
+          <button onClick={minimize} aria-label={tr('Minimizar')} title={tr('Minimizar')} style={headBtn()}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
           </button>
           <div style={{ flex: 1, minWidth: 0 }}>
             <p style={{ margin: 0, color: 'white', fontSize: 15, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',

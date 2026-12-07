@@ -1581,6 +1581,12 @@ function storyAudience(userId, privacy) {
 /** Solo el autor y las personas de `allowed` (los estados sin `allowed` se recalculan al arrancar) */
 const canSeeStory = (s, viewerId) => s.userId === viewerId || (!!viewerId && Array.isArray(s.allowed) && s.allowed.includes(viewerId));
 
+/** Aviso al momento (2026-12-07): quien puede ver el estado (y su autor) vuelve a pedir la lista sin esperar */
+function storiesChanged(story) {
+  const to = [...new Set([story.userId, ...(Array.isArray(story.allowed) ? story.allowed : [])])];
+  rtcEmit(to, 'stories:changed', { userId: story.userId });
+}
+
 const STORY_FILE_RE = /\/files\/([\w.-]+)$/;
 /** Archivos de estados borrados/caducados: se eliminan más tarde si ningún mensaje los usa (respuestas a estados) */
 const storyFileTrash = new Map();   // nombre de archivo → cuándo se dejó de usar
@@ -1698,6 +1704,7 @@ router.post('/stories', (req, res) => {
   storiesList.unshift(story);
   saveStories();
   queueStoryMedia(story);
+  storiesChanged(story);
   return res.status(201).json(storyFor(story, userId));
 });
 
@@ -1728,9 +1735,11 @@ router.delete('/stories/:storyId', (req, res) => {
   if (!userId) return;
   const idx = storiesList.findIndex(s => s.id === req.params.storyId && s.userId === userId);
   if (idx === -1) return res.status(404).json({ error: 'Estado no encontrado o sin permisos' });
-  trashStoryFile(storiesList[idx]);
+  const gone = storiesList[idx];
+  trashStoryFile(gone);
   storiesList.splice(idx, 1);
   saveStories();
+  storiesChanged(gone);
   return res.json({ success: true });
 });
 
@@ -1798,7 +1807,8 @@ function queueStoryMedia(story) {
       const s = storyMediaQueue.shift();
       if (!storiesList.includes(s)) continue;
       await prepareStoryMedia(s).catch((e) => console.error('[estados] No se pudo preparar el archivo:', e.message));
-      if (storiesList.includes(s)) saveStories();
+      // Ya tiene miniatura y vídeo ligero: los demás los piden en vez del original
+      if (storiesList.includes(s)) { saveStories(); storiesChanged(s); }
     }
     storyMediaBusy = false;
   })();

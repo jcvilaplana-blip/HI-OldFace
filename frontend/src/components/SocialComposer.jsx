@@ -7,6 +7,7 @@
  * Historia = el creador de estados de siempre (onStory). Lo comprueba todo el servidor (rutas /social/posts y /directos/recordings).
  */
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useAuthStore } from '../store/authStore';
 import { useBackClose } from '../utils/backHandler';
 import * as api from '../utils/social';
@@ -327,7 +328,8 @@ export function PublishScreen({ S, onClose, onPosted, onStory, onSearch, onNotes
         </div>
       </div>
 
-      {editing && <MediaEditor kind={editing.type} src={editing.src} onCancel={closeEditor} onDone={applyEdit} />}
+      {/* Fuera de esta pantalla (zIndex 55): si no, la barra de abajo (60) tapaba los botones del editor */}
+      {editing && createPortal(<MediaEditor kind={editing.type} src={editing.src} onCancel={closeEditor} onDone={applyEdit} />, document.body)}
 
       {recs && (
         <Sheet S={S} onClose={() => setRecs(null)} title={tr('Elige una grabación')}>

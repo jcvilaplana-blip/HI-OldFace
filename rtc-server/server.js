@@ -328,6 +328,29 @@ function runFfmpeg(args) {
   });
 }
 
+/**
+ * Audio y vídeo a la par en la grabación (2026-12-07). El micro emite con DTX: en los silencios no llega audio, y
+ * tampoco con mala conexión o la app minimizada. Esos huecos quedan en el archivo y al reproducirlo el móvil junta el
+ * audio sin respetarlos, así que el sonido se adelanta a la imagen. Aquí se rellenan con silencio (solo se recodifica
+ * el audio; el vídeo se copia tal cual). Si algo falla se queda el archivo como estaba.
+ */
+async function recFixAudio(live, file) {
+  const ext = path.extname(file);
+  const tmp = file.replace(/(\.\w+)$/, '.sync$1');
+  const err = await runFfmpeg(['-hide_banner', '-loglevel', 'error', '-i', file, '-map', '0', '-c:v', 'copy',
+    '-af', 'aresample=async=1:min_hard_comp=0.100000:first_pts=0',
+    ...(ext === '.mp4' ? ['-c:a', 'aac', '-b:a', '96k', '-movflags', '+faststart'] : ['-c:a', 'libopus', '-b:a', '64k']),
+    '-y', tmp]);
+  let size = 0;
+  try { size = fs.statSync(tmp).size; } catch { /* no se creó */ }
+  if (err || size < 20_000) {
+    console.error(`[REC] ${live.id}: no se pudo ajustar el audio (se deja como estaba):`, err || 'archivo vacío');
+    fs.rm(tmp, { force: true }, () => {});
+    return;
+  }
+  fs.renameSync(tmp, file);
+}
+
 /** Al terminar el directo: une los tramos en un solo archivo y se lo da al backend (una sola vez; todos esperan a lo mismo) */
 function recFinish(live) {
   const rec = live.rec;
@@ -365,8 +388,9 @@ async function recFinalize(live) {
     }
   }
   for (const s of segs) if (s.file !== finalPath) fs.rm(s.file, { force: true }, () => {});
+  await recFixAudio(live, finalPath);
 
-  const info = { liveId: live.id, hostId: live.hostId, file: name, size: fs.statSync(finalPath).size,
+  const info ={ liveId: live.id, hostId: live.hostId, file: name, size: fs.statSync(finalPath).size,
                  duration: Math.round(same.reduce((n, s) => n + s.ms, 0) / 1000), startedAt: live.startedAt, endedAt: Date.now() };
   console.log(`[REC] ${live.id}: grabación lista ${name} (${Math.round(info.size / 1048576)} MB, ${info.duration} s)`);
   for (let i = 0; i < 5; i++) {
@@ -542,6 +566,12 @@ app.post('/rtc/internal/emit', (req, res) => {
   if (!ok) return res.status(401).json({ error: 'unauthorized' });
   const { to, event, data } = req.body || {};
   if (!to || !event) return res.status(400).json({ error: 'to y event requeridos' });
+  // `to` puede ser una lista (2026-12-07: aviso de publicación nueva a varios a la vez)
+  if (Array.isArray(to)) {
+    const ids = to.filter(x => typeof x === 'string' && x).slice(0, 5000);
+    if (ids.length) io.to(ids.map(u => `user:${u}`)).emit(event, data ?? {});
+    return res.json({ delivered: ids.filter(u => onlineUsers.has(u)).length });
+  }
   io.to(`user:${to}`).emit(event, data ?? {});
   res.json({ delivered: onlineUsers.has(to) });
 });

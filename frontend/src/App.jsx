@@ -11,9 +11,8 @@ import './store/themeStore';
 import LoginPage     from './pages/LoginPage.jsx';
 import HomePage      from './pages/HomePage.jsx';
 import ChatPage      from './pages/ChatPage.jsx';
-import CallPage      from './pages/CallPage.jsx';
-import VideoCallPage from './pages/VideoCallPage.jsx';
-import GroupCallPage from './pages/GroupCallPage.jsx';
+// Llamadas: se montan en CallLayer (fuera de las rutas) para que sigan mientras se chatea (2026-12-07)
+import CallLayer, { CALL_PATH, useOngoingCall } from './components/CallLayer.jsx';
 import { groupIdFromRoom } from './utils/groupsApi';
 import ContactsPage  from './pages/ContactsPage.jsx';
 import SettingsPage  from './pages/SettingsPage.jsx';
@@ -716,9 +715,15 @@ function AppShell() {
   // El listener del plugin App queda para APKs antiguos sin ese callback nativo.
   useEffect(() => {
     const onBack = () => {
-      // No interrumpir llamadas/videollamadas activas con el botón de retroceso
       const path = window.location.pathname;
-      if (path.startsWith('/call/') || path.startsWith('/video-call/')) return 'handled';
+      // En la llamada: primero se cierra lo que haya abierto (invitar…); si no, Atrás la minimiza (sigue en
+      // segundo plano con la burbuja) y vuelve a la pantalla anterior (2026-12-07). Antes no hacía nada.
+      if (CALL_PATH.test(path)) {
+        if (handleBack()) return 'handled';
+        if (!useOngoingCall.getState().held) return 'handled';
+        if ((window.history.state?.idx || 0) > 0) window.history.back(); else navigate('/', { replace: true });
+        return 'handled';
+      }
       if (handleBack()) return 'handled';   // primero cierra el visor, la hoja o el menú abiertos
       if ((window.history.state?.idx || 0) > 0) { window.history.back(); return 'handled'; }
       // Sin historial (p. ej. chat abierto desde un aviso): volver a Chats antes de salir
@@ -803,12 +808,16 @@ function AppShell() {
         <Route path="/karaoke/cantar/:songId"  element={<ProtectedRoute><KaraokeSingPage /></ProtectedRoute>} />
         <Route path="/karaoke/sala/:roomId"    element={<ProtectedRoute><KaraokeRoomPage /></ProtectedRoute>} />
         <Route path="/taxi" element={<ProtectedRoute><React.Suspense fallback={<div style={{ position: 'fixed', inset: 0, background: '#f1f5f9' }} />}><TaxiPage /></React.Suspense></ProtectedRoute>} />
-        <Route path="/video-call/:userId" element={<ProtectedRoute><VideoCallPage /></ProtectedRoute>} />
-        <Route path="/call/:userId"        element={<ProtectedRoute><CallPage /></ProtectedRoute>} />
-        <Route path="/group-call/:groupId" element={<ProtectedRoute><GroupCallPage /></ProtectedRoute>} />
+        {/* La pantalla de la llamada la pinta CallLayer (debajo); aquí solo se reserva la ruta */}
+        <Route path="/video-call/:userId" element={<ProtectedRoute>{null}</ProtectedRoute>} />
+        <Route path="/call/:userId"        element={<ProtectedRoute>{null}</ProtectedRoute>} />
+        <Route path="/group-call/:groupId" element={<ProtectedRoute>{null}</ProtectedRoute>} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       </React.Suspense>
+
+      {/* ── Llamada en curso: a pantalla completa en su ruta, o minimizada (burbuja) mientras se usa la app ── */}
+      {isAuthenticated && <CallLayer />}
 
       {/* ── Foto de perfil ampliada (la abre openAvatar desde cualquier pantalla) ── */}
       <AvatarViewer />

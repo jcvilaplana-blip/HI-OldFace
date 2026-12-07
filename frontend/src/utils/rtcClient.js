@@ -17,6 +17,9 @@ export const RTC_HTTP = `${RTC_ORIGIN}/rtc`;
 
 let socket = null;
 let currentUserId = null;
+// Suscripciones de las pantallas (onRtc): se ponen también en cada conexión nueva. Antes, una pantalla que se
+// suscribía antes de conectar (o justo al volver a conectar) se quedaba sin avisos (2026-12-07).
+const subs = new Set();   // [event, handler]
 
 function tokenExpired(token) {
   const exp = Number(String(token || '').split('.')[1]);
@@ -74,6 +77,7 @@ export async function connectRtc(user, { onSignal, onChatMessage, onChatUpdate, 
   socket.on('chat:message', (msg) => onChatMessage?.(msg));
   // Algo cambió en un chat (leído, editado, eliminado, fijado, ubicación en tiempo real) → recargar sus mensajes
   socket.on('chat:update', (d) => onChatUpdate?.(d));
+  for (const [event, handler] of subs) socket.on(event, handler);
   return socket;
 }
 
@@ -117,8 +121,10 @@ export function rtcEmit(event, data = {}) {
 
 /** Suscribirse a un evento del servidor RTC. Devuelve la función para darse de baja. */
 export function onRtc(event, handler) {
+  const sub = [event, handler];
+  subs.add(sub);
   socket?.on(event, handler);
-  return () => socket?.off(event, handler);
+  return () => { subs.delete(sub); socket?.off(event, handler); };
 }
 
 export function disconnectRtc() {

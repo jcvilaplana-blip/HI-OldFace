@@ -21,6 +21,7 @@ import MediaEditor from './MediaEditor.jsx';
 import { editVideo, editedFile, replaceStoryMedia } from '../utils/mediaEdit';
 import { scaleImage } from '../utils/social';
 import { useBackClose } from '../utils/backHandler';
+import { onRtc } from '../utils/rtcClient';
 
 const BACKEND = import.meta.env.VITE_BACKEND_URL || 'http://localhost:3001';
 const BRAND = '#3D5A80';
@@ -98,7 +99,9 @@ export function prefetchStories(userId) {
       if (!d) return null;
       const data = { stories: d.stories || [], authors: d.authors || {}, limits: d.limits || DEFAULT_LIMITS };
       storyCache.set(userId, data);
-      data.stories.slice(0, 40).forEach(preloadStory);
+      // Miniaturas de todos (pequeñas) y la foto entera solo de los primeros: 40 fotos a la vez atascaban la conexión
+      // y lo primero que se abre tardaba más (2026-12-07)
+      data.stories.slice(0, 40).forEach((s, i) => (i < 6 ? preloadStory(s) : s.thumb && warmImage(mediaSrc(s.thumb))));
       return data;
     })
     .catch(() => null);
@@ -126,7 +129,13 @@ export default function StatusList({ user, T, isDark, compact = false, onSeeAll,
   useEffect(() => {
     fetchStories();
     const iv = setInterval(fetchStories, 30_000);
-    return () => clearInterval(iv);
+    // Al momento (2026-12-07): el servidor avisa de estados nuevos, preparados o borrados; y al volver a la app
+    let t = null;
+    const soon = () => { clearTimeout(t); t = setTimeout(fetchStories, 400); };
+    const off = onRtc('stories:changed', soon);
+    const onVis = () => { if (!document.hidden) soon(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => { clearInterval(iv); clearTimeout(t); off?.(); document.removeEventListener('visibilitychange', onVis); };
   }, [fetchStories]);
 
   // Mis estados y los de los demás, agrupados por persona (del más antiguo al más nuevo, como se ven)

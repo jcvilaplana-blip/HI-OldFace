@@ -111,6 +111,41 @@ export default function SocialPage() {
   }, [toast]);
   useEffect(() => { if ((tab === 'foryou' || tab === 'following') && !lists[tab].loaded) load(tab, true); }, [tab]); // eslint-disable-line
 
+  // ── Publicaciones nuevas al momento (2026-12-07) ──
+  // El servidor avisa ('social:new') a seguidores y contactos que pueden verla. Arriba del todo se cargan solas; si
+  // estoy más abajo leyendo, sale "Nuevas publicaciones" para no mover lo que miro. Al volver a la app, lo mismo.
+  const [fresh, setFresh] = useState(false);
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
+  const refreshFeed = useCallback(() => {
+    setFresh(false);
+    const which = tabRef.current === 'following' ? 'following' : 'foryou';
+    // La otra lista se vuelve a pedir cuando se abra
+    setLists(l => ({ ...l, [which === 'foryou' ? 'following' : 'foryou']: { ...l[which === 'foryou' ? 'following' : 'foryou'], loaded: false } }));
+    load(which, true);
+    scroller.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [load]);
+  const newPosts = useCallback(() => {
+    if ((scroller.current?.scrollTop || 0) < 80 && tabRef.current !== 'directos') refreshFeed();
+    else setFresh(true);
+  }, [refreshFeed]);
+  useEffect(() => onRtc('social:new', newPosts), [newPosts]);
+  useEffect(() => {
+    let hiddenAt = 0;
+    const onVis = () => {
+      if (document.hidden) { hiddenAt = Date.now(); return; }
+      if (!hiddenAt || Date.now() - hiddenAt < 20_000 || tabRef.current === 'directos') return;
+      const which = tabRef.current === 'following' ? 'following' : 'foryou';
+      // Solo si de verdad hay algo nuevo arriba
+      api.feed(which, 0).then(d => {
+        const have = new Set(listsRef.current[which].posts.map(p => p.id));
+        if (d.posts.some(p => !have.has(p.id))) newPosts();
+      }).catch(() => {});
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, [newPosts]);
+
   const replacePost = useCallback((p) => setLists(l => Object.fromEntries(Object.entries(l).map(([k, v]) =>
     [k, { ...v, posts: v.posts.map(x => (x.id === p.id ? { ...x, ...p } : x)) }]))), []);
   const removePost = useCallback((id) => setLists(l => Object.fromEntries(Object.entries(l).map(([k, v]) =>
@@ -189,6 +224,14 @@ export default function SocialPage() {
 
       {view === 'home' && tab !== 'directos' && (
         <>
+          {fresh && (
+            <div style={{ position: 'sticky', top: 'calc(var(--sat, 0px) + 124px)', zIndex: 45, height: 0, display: 'flex', justifyContent: 'center' }}>
+              <button onClick={refreshFeed} style={{ marginTop: 10, background: RED, color: '#fff', border: 'none', borderRadius: 20, padding: '8px 16px',
+                       fontWeight: 800, fontSize: 13.5, boxShadow: '0 4px 14px rgba(0,0,0,0.25)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}>
+                ↑ {tr('Nuevas publicaciones')}
+              </button>
+            </div>
+          )}
           <div style={{ background: S.surface, borderBottom: `1px solid ${S.border}`, padding: '10px 0 8px' }}>
             <StatusList row user={user} T={T} isDark={isDark} accent={RED} createSignal={storySignal} onCreateHandled={() => setStorySignal(0)} />
           </div>

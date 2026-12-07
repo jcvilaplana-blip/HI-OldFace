@@ -4,7 +4,8 @@
  * se reproduce en un <audio> oculto; por defecto suena por el auricular del teléfono.
  */
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { useParams, useLocation, useNavigate } from 'react-router-dom';
+import { useParams, useLocation } from 'react-router-dom';
+import { useCallNavigate, useMinimizeCall, useCallInfo } from '../components/CallLayer.jsx';
 import { useAuthStore }  from '../store/authStore';
 import { useCallStore }  from '../store/callStore';
 import { RtcCall }       from '../utils/rtcCall';
@@ -22,7 +23,9 @@ const BACKEND = import.meta.env.VITE_BACKEND_URL || 'http://localhost:3001';
 export default function CallPage() {
   const { userId }  = useParams();
   const { state }   = useLocation();
-  const navigate    = useNavigate();
+  // navigate(-1) = la llamada terminó (CallLayer cierra la pantalla; si estaba minimizada, sigo donde estaba)
+  const navigate    = useCallNavigate();
+  const minimize    = useMinimizeCall();
   const { user }    = useAuthStore();
   const { chats }   = useChatStore();
   const {
@@ -342,6 +345,11 @@ export default function CallPage() {
   const headIcons = Math.max(1, (bt.available ? 1 : 0) + (status === 'active' ? 1 : 0) + (camOn ? 1 : 0));
   const headSide  = headIcons * 40 + (headIcons - 1) * 8;
 
+  // Burbuja de la llamada minimizada: nombre, tiempo y (si el otro tiene la cámara) su vídeo
+  const [startedAt, setStartedAt] = useState(null);
+  useEffect(() => { if (status === 'active' && !startedAt) setStartedAt(Date.now() - duration * 1000); }, [status]); // eslint-disable-line
+  useCallInfo({ title: calleeName, startedAt, stream: remoteVideo ? remoteVideo[1].stream : null });
+
   const statusText =
     status === 'calling' ? (isIncoming ? tr('Conectando...') : tr('Llamando...'))
     : status === 'error' ? tr('Error al conectar')
@@ -401,9 +409,10 @@ export default function CallPage() {
         <div style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 16px', marginTop: 4, boxSizing: 'border-box' }}>
           {/* Lado izquierdo con el mismo ancho que los iconos de la derecha → el nombre queda centrado */}
           <div style={{ width: headSide, flexShrink: 0, display: 'flex' }}>
-            <button onClick={handleEnd} aria-label={tr('Volver')} style={headBtn()}>
+            {/* Minimizar: la llamada sigue y se puede chatear (antes esta flecha colgaba) */}
+            <button onClick={minimize} aria-label={tr('Minimizar')} title={tr('Minimizar')} style={headBtn()}>
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <polyline points="15 18 9 12 15 6"/>
+                <polyline points="6 9 12 15 18 9"/>
               </svg>
             </button>
           </div>

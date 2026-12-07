@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import os from 'node:os';
+import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -38,7 +39,17 @@ const token = (uid) => { const exp = Math.floor(Date.now() / 1000) + 3600; retur
 const PORT = 3993, BASE = `http://127.0.0.1:${PORT}`;
 const env = { ...process.env, PORT, RTC_SECRET: SECRET, NODE_PATH: path.join(SRC, 'node_modules'), ADMIN_EMAIL: 'a@x.com', ADMIN_PASSWORD: 'pw',
   AUTH_MODE: 'exigir', DB_SOURCE: 'off', FFMPEG_PATH: FFMPEG };
-delete env.RTC_INTERNAL_URL;
+// Servidor RTC simulado: guarda los avisos 'stories:changed' (2026-12-07)
+const emits = [];
+const rtcSrv = http.createServer((req, res) => {
+  let b = ''; req.on('data', d => b += d);
+  req.on('end', () => {
+    if (req.url === '/rtc/internal/emit' && req.headers['x-internal-secret'] === SECRET) { try { emits.push(JSON.parse(b)); } catch { /* nada */ } }
+    res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{}');
+  });
+});
+await new Promise(r => rtcSrv.listen(0, '127.0.0.1', r));
+env.RTC_INTERNAL_URL = `http://127.0.0.1:${rtcSrv.address().port}`;
 const srv = spawn(process.execPath, ['server.js'], { cwd: DIR, env, stdio: ['ignore', 'pipe', 'pipe'] });
 let log = ''; srv.stdout.on('data', d => log += d); srv.stderr.on('data', d => log += d);
 
@@ -77,6 +88,13 @@ try {
   const sImg = mine.find(s => s.id === img.body.id) || {};
   const sVid = mine.find(s => s.id === vid.body.id) || {};
   const sTxt = mine.find(s => s.id === txt.body.id) || {};
+
+  // Aviso al momento: a Ana (autora) y a Bea (puede verlo); nunca a Carlos; también al quedar preparado
+  const changed = emits.filter(e => e.event === 'stories:changed');
+  const to = changed.flatMap(e => [].concat(e.to));
+  check('estado nuevo: aviso al momento a la autora y a quien puede verlo', to.includes(A) && to.includes(B), JSON.stringify(to));
+  check('estado nuevo: Carlos (sin permiso) no recibe aviso', !to.includes(C));
+  check('aviso también al preparar la miniatura (más de un aviso por estado)', changed.length >= 4, String(changed.length));
 
   check('foto: tiene miniatura y existe', !!sImg.thumb && fs.existsSync(fileOf(sImg.thumb)), JSON.stringify(sImg));
   check('foto: la miniatura pesa poco (< 60 KB)', sImg.thumb && fs.statSync(fileOf(sImg.thumb)).size < 60_000);
@@ -134,6 +152,7 @@ try {
   fail++; console.log('ERROR', e);
 } finally {
   srv.kill();
+  rtcSrv.close();
   await sleep(300);
   if (fail) console.log(log.slice(-2000));
   fs.rmSync(DIR, { recursive: true, force: true });

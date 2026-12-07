@@ -9,7 +9,8 @@
  *  · "Participantes": quién está en la llamada, y llamar a miembros del grupo o a otros contactos.
  */
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { useParams, useLocation, useNavigate } from 'react-router-dom';
+import { useParams, useLocation } from 'react-router-dom';
+import { useCallNavigate, useMinimizeCall, useCallInfo } from '../components/CallLayer.jsx';
 import { useAuthStore } from '../store/authStore';
 import { useCallStore } from '../store/callStore';
 import { useChatStore } from '../store/chatStore';
@@ -29,7 +30,9 @@ const fmtDuration = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${Str
 export default function GroupCallPage() {
   const { groupId } = useParams();
   const { state } = useLocation();
-  const navigate = useNavigate();
+  // navigate(-1) = salir de la llamada (CallLayer cierra la pantalla; si estaba minimizada, sigo donde estaba)
+  const navigate = useCallNavigate();
+  const minimize = useMinimizeCall();
   const { user } = useAuthStore();
   const { setActiveGroupRoom, setCallError, callError } = useCallStore();
   const { chats } = useChatStore();
@@ -191,7 +194,7 @@ export default function GroupCallPage() {
 
   const exit = () => {
     cleanup();
-    if (window.history.length > 1) navigate(-1); else navigate('/', { replace: true });
+    navigate(-1);   // vuelve atrás (o a Chats si no hay historial) solo si la llamada estaba a la vista
   };
 
   const retry = () => {
@@ -257,6 +260,12 @@ export default function GroupCallPage() {
   const cols = n <= 2 ? 1 : n <= 6 ? 2 : 3;
   const rows = Math.ceil(n / cols);
 
+  // Burbuja de la llamada minimizada: nombre del grupo, tiempo y el vídeo de alguien con la cámara encendida
+  const [startedAt, setStartedAt] = useState(null);
+  useEffect(() => { if (status === 'active' && !startedAt) setStartedAt(Date.now() - duration * 1000); }, [status]); // eslint-disable-line
+  const withVideo = peers.find(p => !p.videoOff && p.stream?.getVideoTracks().length) || null;
+  useCallInfo({ title: groupName, startedAt, stream: withVideo ? withVideo.stream : null });
+
   const statusText = status === 'connecting' ? tr('Conectando…')
     : status === 'waiting' ? (isIncoming ? tr('Esperando a los demás…') : tr('Llamando al grupo…'))
     : status === 'active' ? (peers.length === 0 ? tr('Te has quedado solo · {p0}', { p0: fmtDuration(duration) }) : fmtDuration(duration))
@@ -283,6 +292,12 @@ export default function GroupCallPage() {
       {/* Cabecera */}
       <div style={{ padding: '0 16px 6px', paddingTop: 'calc(var(--sat, 0px) + 10px)', flexShrink: 0,
                     display: 'flex', alignItems: 'center', gap: 12 }}>
+        {/* Minimizar: la llamada sigue y se puede chatear */}
+        <button onClick={minimize} aria-label={tr('Minimizar')} title={tr('Minimizar')}
+          style={{ width: 38, height: 38, borderRadius: '50%', border: 'none', background: 'rgba(255,255,255,0.14)', cursor: 'pointer',
+                   display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
         <div style={{ flex: 1, minWidth: 0 }}>
           <p style={{ margin: 0, color: 'white', fontWeight: 800, fontSize: 17, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {groupName}

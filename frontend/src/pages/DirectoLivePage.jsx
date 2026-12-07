@@ -108,6 +108,34 @@ function DirectoLive() {
 
   useEffect(() => { chatEndRef.current?.scrollIntoView({ block: 'end' }); }, [chat]);
 
+  // ── Al volver de segundo plano (2026-12-07) ─────────────────────────────────
+  // Si Android cortó la cámara o el micro de quien emite, se abren otra vez (los demás dejaban de ver la imagen
+  // congelada); y los vídeos que el WebView pausó vuelven a reproducirse (salvo si el espectador los paró).
+  const pausedRef = useRef(false);
+  pausedRef.current = paused;
+  useEffect(() => {
+    if (status !== 'live') return;
+    const onVisible = async () => {
+      if (document.hidden) return;
+      window.OldFaceAudio?.enableSpeaker();
+      const call = callRef.current;
+      if (call?.localStream) {
+        const s = await call.recoverMedia();
+        if (s && callRef.current === call) setLocalStream(s);
+      }
+      if (!pausedRef.current) document.querySelectorAll('video[data-live]').forEach(v => v.play().catch(() => {}));
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [status]);
+
+  /** Quien emite: aviso fijo de Android para que la cámara y el micro sigan con la app minimizada */
+  const serviceRef = useRef(false);
+  const startService = (title) => {
+    serviceRef.current = true;
+    window.OldFaceAudio?.startCallService?.(true, title || tr('Directo en OldFace'));
+  };
+
   const spawnHearts = useCallback((n = 1) => {
     const items = Array.from({ length: Math.min(n, 5) }, () => ({
       id: `${Date.now()}_${Math.random()}`,
@@ -172,7 +200,7 @@ function DirectoLive() {
       });
       callRef.current = call;
       await call.join();
-      if (amHost) setLocalStream(call.localStream);
+      if (amHost) { setLocalStream(call.localStream); startService(d.title); }
       window.OldFaceAudio?.enableSpeaker();
       setStatus('live');
     } catch (err) {
@@ -217,6 +245,7 @@ function DirectoLive() {
     rtcRequest('live:leave', { liveId: directoId }).catch(() => {});
     callRef.current?.leave();
     callRef.current = null;
+    if (serviceRef.current) { serviceRef.current = false; window.OldFaceAudio?.setCallActive?.(false); }
     window.OldFaceAudio?.setSpeaker();
   };
 
@@ -265,6 +294,7 @@ function DirectoLive() {
       await rtcRequest('live:goOnStage', { liveId: directoId });
       const s = await callRef.current.publish({ video: true });
       setLocalStream(s);
+      startService(directo?.title);
       setOnStage(true);
       setApproved(false);
       setMicOn(true); setCamOn(true);
@@ -273,6 +303,7 @@ function DirectoLive() {
 
   const leaveStage = async (removedByHost = false) => {
     await callRef.current?.unpublish();
+    if (serviceRef.current) { serviceRef.current = false; window.OldFaceAudio?.setCallActive?.(false); window.OldFaceAudio?.enableSpeaker(); }
     setLocalStream(null);
     setOnStage(false);
     setApproved(false);

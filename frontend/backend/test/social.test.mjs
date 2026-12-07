@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import os from 'node:os';
+import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -49,7 +50,17 @@ const token = (uid) => { const exp = Math.floor(Date.now() / 1000) + 3600; retur
 const PORT = 3994, BASE = `http://127.0.0.1:${PORT}`;
 const env = { ...process.env, PORT, RTC_SECRET: SECRET, NODE_PATH: path.join(SRC, 'node_modules'), ADMIN_EMAIL: 'a@x.com', ADMIN_PASSWORD: 'pw',
               AUTH_MODE: 'exigir', DB_SOURCE: 'off', FFMPEG_PATH: FFMPEG || 'none', AI_MEDIA: 'off', PUBLIC_FILES_URL: `${BASE}/files/` };
-delete env.RTC_INTERNAL_URL;
+// Servidor RTC simulado: guarda los avisos que manda el backend (publicación nueva → 'social:new')
+const emits = [];
+const rtcSrv = http.createServer((req, res) => {
+  let b = ''; req.on('data', d => b += d);
+  req.on('end', () => {
+    if (req.url === '/rtc/internal/emit' && req.headers['x-internal-secret'] === SECRET) { try { emits.push(JSON.parse(b)); } catch { /* nada */ } }
+    res.writeHead(req.url === '/rtc/internal/emit' ? 200 : 404, { 'Content-Type': 'application/json' }); res.end('{}');
+  });
+});
+await new Promise(r => rtcSrv.listen(0, '127.0.0.1', r));
+env.RTC_INTERNAL_URL = `http://127.0.0.1:${rtcSrv.address().port}`;
 const srv = spawn(process.execPath, ['server.js'], { cwd: DIR, env, stdio: ['ignore', 'pipe', 'pipe'] });
 let log = ''; srv.stdout.on('data', d => log += d); srv.stderr.on('data', d => log += d);
 
@@ -120,6 +131,13 @@ try {
   const pB = (await post(B, { text: 'Hola' })).body.post;
   check('por defecto: público y categoría "otros"', pB?.visibility === 'public' && pB?.category === 'otros');
   check('la publicación trae URLs completas', /^http:\/\/127\.0\.0\.1:3994\/files\/f1\.jpg$/.test(pPub.media[0].url), pPub.media[0].url);
+
+  // ── Aviso al momento de publicación nueva (2026-12-07) ──
+  await sleep(300);
+  const newFor = (postId) => emits.filter(e => e.event === 'social:new' && e.data?.postId === postId).flatMap(e => [].concat(e.to));
+  check('publicación nueva: aviso al momento al contacto (Bea)', newFor(pCon.id).includes(B), JSON.stringify(newFor(pCon.id)));
+  check('aviso de la de contactos: ni a Carlos ni a David ni a la propia Ana', !newFor(pCon.id).some(u => [A, C, D].includes(u)));
+  check('el aviso no lleva el texto de la publicación', !JSON.stringify(emits.filter(e => e.event === 'social:new')).includes('Solo para mis contactos'));
 
   // ── Quién ve qué ──
   check('Carlos (no contacto) ve la pública', (await call('GET', `/social/posts/${pPub.id}?userId=${C}`, null, as(C))).status === 200);
@@ -335,6 +353,7 @@ try {
   fail++; console.log('FALLO  excepción', e.stack);
 } finally {
   srv.kill();
+  rtcSrv.close();
   if (fail) console.log(log.slice(-3000));
   console.log(`\n${ok} OK · ${fail} fallos`);
   await sleep(500);

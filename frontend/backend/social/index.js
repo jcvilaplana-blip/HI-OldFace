@@ -450,6 +450,11 @@ module.exports = function social({ router, authUser, adminAuth, loadJSON, saveJS
       notify(fid, 'post', uid, { postId: p.id });
       pushToUser(fid, T(fid).post(prof.name), text.slice(0, 80) || T(fid).tap, { type: 'social', postId: p.id });
     }
+    // Al momento (2026-12-07): a quien la puede ver y tiene la app abierta (seguidores y contactos) le sale
+    // "Nuevas publicaciones" en Social, sin tener que cerrar y abrir la app
+    const near = new Set([...(followersOf.get(uid) || []), ...contactsOf(uid)]);
+    const to = [...near].filter(vid => vid !== uid && canSeePost(p, vid));
+    if (to.length) rtcEmit(to, 'social:new', { postId: p.id, userId: uid });
     res.status(201).json({ post: postFor(p, uid), authors: { [uid]: authorOf(uid) } });
   });
 
