@@ -5,7 +5,7 @@
  * Props: config {tiles, assets} · lang · center {lat,lng} · pickup · dropoff · driver {lat,lng,heading}
  *        route [[lng,lat]…] · centerPin (elegir punto moviendo el mapa) · onCenterChange(lat,lng)
  *        fit (cambia → encuadra ruta/marcadores) · padding {top,bottom}
- *        trail [[lng,lat]…] recorrido ya hecho por el conductor · follow (el mapa sigue al taxi)
+ *        trail [[lng,lat]…] recorrido ya hecho por el conductor · follow (el mapa sigue al taxi) · driverIcon (🚕)
  */
 import React, { useEffect, useRef } from 'react';
 import maplibregl from 'maplibre-gl';
@@ -19,11 +19,11 @@ let protocolReady = false;
 
 const LANGS = ['es', 'en', 'fr', 'de', 'it', 'pt', 'nl', 'pl', 'ru', 'ar', 'zh', 'ja', 'ko'];
 
-function markerEl(kind) {
+function markerEl(kind, icon) {
   const el = document.createElement('div');
   if (kind === 'driver') {
     el.innerHTML = `<div style="width:38px;height:38px;border-radius:50%;background:white;box-shadow:0 2px 10px rgba(0,0,0,.3);
-      display:flex;align-items:center;justify-content:center;font-size:22px">🚕</div>`;
+      display:flex;align-items:center;justify-content:center;font-size:22px">${icon}</div>`;
   } else if (kind === 'pickup') {
     el.innerHTML = `<div style="width:20px;height:20px;border-radius:50%;background:#16a34a;border:4px solid white;box-shadow:0 2px 8px rgba(0,0,0,.35)"></div>`;
   } else {
@@ -32,7 +32,7 @@ function markerEl(kind) {
   return el;
 }
 
-export default function TaxiMap({ config, lang = 'es', center, pickup, dropoff, driver, route, trail, follow, centerPin, onCenterChange, fit, padding }) {
+export default function TaxiMap({ config, lang = 'es', center, pickup, dropoff, driver, route, trail, follow, centerPin, onCenterChange, fit, padding, driverIcon = '🚕' }) {
   const box = useRef(null);
   const map = useRef(null);
   const marks = useRef({});
@@ -75,7 +75,7 @@ export default function TaxiMap({ config, lang = 'es', center, pickup, dropoff, 
     const m = map.current;
     if (!m) return;
     if (!p || !Number.isFinite(p.lat)) { marks.current[kind]?.remove(); delete marks.current[kind]; return; }
-    if (!marks.current[kind]) marks.current[kind] = new maplibregl.Marker({ element: markerEl(kind), rotationAlignment: 'map' }).setLngLat([p.lng, p.lat]).addTo(m);
+    if (!marks.current[kind]) marks.current[kind] = new maplibregl.Marker({ element: markerEl(kind, driverIcon), rotationAlignment: 'map' }).setLngLat([p.lng, p.lat]).addTo(m);
     else marks.current[kind].setLngLat([p.lng, p.lat]);
   };
   useEffect(() => setMark('pickup', centerPin ? null : pickup), [pickup?.lat, pickup?.lng, centerPin]); // eslint-disable-line

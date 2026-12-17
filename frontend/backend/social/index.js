@@ -7,6 +7,8 @@
  *   · Publicar puede cualquiera; los directos siguen siendo solo de las cuentas autorizadas (server.js).
  *   · El canal tiene su propia foto y portada, públicas: la foto de perfil del chat sigue con su privacidad.
  *   · Un bloqueo (en cualquier sentido) esconde canal, publicaciones y comentarios entre los dos.
+ *   · Ubicación (2026-12-17): una publicación puede ir dirigida a un país, una provincia/estado o un municipio; fuera de
+ *     esa zona no la ve nadie más que su autor (tampoco contactos ni seguidores). Ver zones.js.
  *   · Retirado por el administrador → solo lo ve su autor. Canal suspendido → no puede publicar ni comentar.
  * Datos: data/social_profiles.json · social_follows.json · social_posts.json · social_likes.json ·
  *        social_comments.json · social_saves.json · social_blocks.json · social_reports.json · social_notifications.json
@@ -15,13 +17,14 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const zones = require('./zones');
 
 const CATEGORIES = ['musica', 'juegos', 'deportes', 'viajes', 'cocina', 'belleza', 'animales', 'fitness', 'charla', 'otros'];
 const VISIBILITY = ['public', 'contacts'];
 const IMAGE_EXT = ['.jpg', '.jpeg', '.png', '.webp', '.gif'];
 const VIDEO_EXT = ['.mp4', '.webm', '.3gp', '.mov'];
 const MAX_MEDIA = 10, MAX_TEXT = 2200, MAX_COMMENT = 500, MAX_BIO = 300, MAX_LOCATION = 60, PAGE = 20;
-const DAILY = { post: 30, comment: 300, report: 30 };
+const DAILY = { post: 30, comment: 300, report: 30, zone: 1500 };
 const RESERVED = ['oldface', 'admin', 'administrador', 'soporte', 'support', 'willy', 'directo', 'directos', 'social'];
 const FILE_RE = /\/files\/([\w.-]+)$/;
 
@@ -39,7 +42,7 @@ module.exports = function social({ router, authUser, adminAuth, loadJSON, saveJS
     const map = new Map(Object.entries(loadJSON(file, {})));
     return { map, save: () => saveJSON(file, Object.fromEntries(map)) };
   };
-  const profiles = store('social_profiles.json');     // userId → { handle, name, bio, avatar, cover, verified, banned, createdAt, updatedAt }
+  const profiles = store('social_profiles.json');     // userId → { handle, name, bio, avatar, cover, verified, banned, zone, createdAt, updatedAt }
   const follows = store('social_follows.json');       // `${seguidor}|${seguido}` → { followerId, targetId, bell, at }
   const posts = store('social_posts.json');           // sp_… → { id, userId, text, category, visibility, media: [], likes, comments, views, … }
   const likes = store('social_likes.json');           // `${postId}|${userId}` → { at }
@@ -117,11 +120,14 @@ module.exports = function social({ router, authUser, adminAuth, loadJSON, saveJS
   };
 
   // ── Quién ve qué ──
+  /** ¿Está el usuario en la zona a la que va dirigido algo? (sin zona = todo el mundo) */
+  const inZone = (zone, viewerId) => zones.inZone(zone, profiles.map.get(viewerId)?.zone);
   function canSeePost(p, viewerId) {
     if (!p || !viewerId) return false;
     if (p.userId === viewerId) return true;
     if (p.hiddenByAdmin || profiles.map.get(p.userId)?.banned) return false;
     if (blockedEither(p.userId, viewerId)) return false;
+    if (!inZone(p.zone, viewerId)) return false;
     return p.visibility === 'public' || isContactOf(p.userId, viewerId);
   }
   function postFor(p, viewerId) {
@@ -131,6 +137,7 @@ module.exports = function social({ router, authUser, adminAuth, loadJSON, saveJS
       createdAt: p.createdAt, editedAt: p.editedAt || null, likes: p.likes || 0, comments: p.comments || 0, views: p.views || 0,
       shares: p.shares || 0, location: p.location || null, allowComments: !p.noComments, inChannel: !p.hideInChannel, reel: !!p.reel,
       liked: likes.map.has(`${p.id}|${viewerId}`), saved: saves.map.has(`${viewerId}|${p.id}`), mine: p.userId === viewerId,
+      ...(p.userId === viewerId ? { zone: p.zone || null } : {}),
       ...(p.userId === viewerId && p.hiddenByAdmin ? { hiddenByAdmin: true } : {}),
     };
   }
@@ -256,10 +263,17 @@ module.exports = function social({ router, authUser, adminAuth, loadJSON, saveJS
     return item?.type === 'image' ? { name: item.file } : null;
   }
 
-  /** Opciones de Publicar: { location, allowComments, inChannel, reel } → campos guardados (o { error }) */
+  /** Opciones de Publicar: { zone, location (texto, APK de antes), allowComments, inChannel, reel } → campos guardados (o { error }) */
   function postOptions(body, media) {
     const out = {};
     if (body.location !== undefined) out.location = cleanText(body.location, MAX_LOCATION) || null;
+    if (body.zone !== undefined) {
+      const zone = zones.cleanZone(body.zone);
+      if (zone?.error) return { error: zone.error };
+      out.zone = zone;
+      if (zone) out.location = zones.label(zone);
+      else if (body.location === undefined) out.location = null;
+    }
     if (body.allowComments !== undefined) {
       if (typeof body.allowComments !== 'boolean') return { error: 'Valor no válido en "Permitir comentarios"' };
       out.noComments = !body.allowComments;
@@ -289,7 +303,80 @@ module.exports = function social({ router, authUser, adminAuth, loadJSON, saveJS
     const uid = authUser(req, res, req.query.userId);
     if (!uid) return;
     ensureProfile(uid);
-    res.json({ ...channelFor(uid, uid), unread: (notes.map.get(uid) || []).filter(n => !n.read).length });
+    res.json({ ...channelFor(uid, uid), zone: myZone(uid), unread: (notes.map.get(uid) || []).filter(n => !n.read).length });
+  });
+
+  // ── Zonas: dónde se publica y en qué zona estoy (zones.js) ──
+  const maps = zones.createMaps();
+  /** Mi zona con su texto (solo se le da a su dueño) */
+  const myZone = (uid) => {
+    const z = profiles.map.get(uid)?.zone;
+    return z ? { cc: z.cc, region: z.region, city: z.city, source: z.source, at: z.at, label: zones.label(z) } : null;
+  };
+  const zoneUser = (req, res, claimed) => {
+    const uid = authUser(req, res, claimed);
+    if (!uid) return null;
+    if (overLimit('zone', uid)) { res.status(429).json({ error: 'Demasiadas búsquedas de ubicación por hoy' }); return null; }
+    return uid;
+  };
+
+  /** GET /social/zones/countries — países */
+  router.get('/social/zones/countries', (req, res) => {
+    if (!zoneUser(req, res, req.query.userId)) return;
+    res.json({ countries: zones.countries() });
+  });
+
+  /** GET /social/zones/regions?cc=ES — provincias o estados de un país */
+  router.get('/social/zones/regions', (req, res) => {
+    if (!zoneUser(req, res, req.query.userId)) return;
+    res.json({ regions: zones.regionsOf(String(req.query.cc || '')) });
+  });
+
+  /** GET /social/zones/cities?region=&q= — municipios de una provincia que coinciden */
+  router.get('/social/zones/cities', async (req, res) => {
+    if (!zoneUser(req, res, req.query.userId)) return;
+    const region = zones.region(String(req.query.region || ''));
+    if (!region) return res.status(400).json({ error: 'Provincia no válida' });
+    const q = cleanText(req.query.q, 60);
+    if (q.length < 2) return res.json({ cities: [] });
+    try { res.json({ cities: await maps.cities(region, q) }); } catch (e) { res.status(503).json({ error: e.message }); }
+  });
+
+  /** POST /social/zones/locate — { lat, lng } → zona de ese punto ("Usar mi ubicación" en Publicar); no guarda nada */
+  router.post('/social/zones/locate', async (req, res) => {
+    if (!zoneUser(req, res, req.body?.userId)) return;
+    const { lat, lng } = req.body || {};
+    if (!zones.validPoint(lat, lng)) return res.status(400).json({ error: 'Punto no válido' });
+    const r = await maps.zoneAt(lat, lng);
+    if (!r) return res.status(404).json({ error: 'No hemos podido saber en qué zona estás' });
+    res.json({ zone: { ...r.zone, label: zones.label(r.zone) } });
+  });
+
+  /** PUT /social/zone — mi zona: { lat, lng } (GPS; solo se guarda país, provincia y municipio), { zone } a mano o { zone: null } para borrarla */
+  router.put('/social/zone', async (req, res) => {
+    const uid = zoneUser(req, res, req.body?.userId);
+    if (!uid) return;
+    const { lat, lng, zone } = req.body || {};
+    let next;
+    if (zone !== undefined) {
+      next = zones.cleanZone(zone);
+      if (next?.error) return res.status(400).json({ error: next.error });
+      if (next) next.source = 'manual';
+    } else {
+      if (!zones.validPoint(lat, lng)) return res.status(400).json({ error: 'Punto no válido' });
+      const r = await maps.zoneAt(lat, lng);
+      if (!r) return res.status(404).json({ error: 'No hemos podido saber en qué zona estás' });
+      next = { ...r.zone, source: 'gps' };
+      // El buscador no respondía: si sigo en la misma provincia, vale el municipio que ya se sabía
+      const before = profiles.map.get(uid)?.zone;
+      if (r.partial && before?.region?.id === next.region.id) next.city = before.city;
+    }
+    if (!findUserById(uid)) return res.status(404).json({ error: 'Usuario no encontrado' });   // cuenta eliminada mientras tanto
+    const p = ensureProfile(uid);
+    if (next) p.zone = { ...next, at: Date.now() };
+    else delete p.zone;
+    profiles.save();
+    res.json({ zone: myZone(uid) });
   });
 
   function channelFor(uid, viewerId) {
@@ -346,7 +433,7 @@ module.exports = function social({ router, authUser, adminAuth, loadJSON, saveJS
     }
     p.updatedAt = Date.now();
     profiles.save();
-    res.json(channelFor(uid, uid));
+    res.json({ ...channelFor(uid, uid), zone: myZone(uid) });
   });
 
   /** GET /social/channels/:key/posts?type=all|video|photo|text|reel&visibility=all|public&sort=recent|popular&page=
@@ -418,7 +505,7 @@ module.exports = function social({ router, authUser, adminAuth, loadJSON, saveJS
     res.json({ channels, posts: found.posts, authors: found.authors });
   });
 
-  /** POST /social/posts — { text, media: [url /files/…], category, visibility } hasta 10 fotos o 1 vídeo */
+  /** POST /social/posts — { text, media: [url /files/…], category, visibility, zone } hasta 10 fotos o 1 vídeo */
   router.post('/social/posts', (req, res) => {
     const uid = authUser(req, res, req.body?.userId);
     if (!uid) return;
@@ -904,5 +991,5 @@ module.exports = function social({ router, authUser, adminAuth, loadJSON, saveJS
   console.log(`[social] ${profiles.map.size} canales · ${posts.map.size} publicaciones · ${follows.map.size} seguimientos`);
   /** ¿viewerId sigue a uid en Social? (botón Seguir de directos y grabaciones) */
   const isFollowing = (viewerId, uid) => !!viewerId && follows.map.has(`${viewerId}|${uid}`);
-  return { notifyLive, forgetUser, blockedEither, isFollowing, CATEGORIES };
+  return { notifyLive, forgetUser, blockedEither, isFollowing, inZone, cleanZone: zones.cleanZone, CATEGORIES };
 };

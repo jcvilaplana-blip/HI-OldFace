@@ -79,7 +79,7 @@ export default function LoginPage() {
       const data = await res.json();
 
       if (!res.ok) {
-        setError(data.error || tr('Error enviando el código'));
+        setError(data.code === 'other-email' ? tr('Ese no es el email de esta cuenta. Usa el que guardaste: {h}. Si ya no lo tienes, escribe a contacto@oldface.app.', { h: data.hint }) : tr(data.error || 'Error enviando el código'));
         setLoading(false);
         return;
       }
@@ -166,7 +166,7 @@ export default function LoginPage() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error || tr('Error reenviando el código'));
+        setError(data.code === 'other-email' ? tr('Ese no es el email de esta cuenta. Usa el que guardaste: {h}. Si ya no lo tienes, escribe a contacto@oldface.app.', { h: data.hint }) : tr(data.error || 'Error reenviando el código'));
       } else {
         setSentChannel(data.channel || 'email');
         startResendCooldown();

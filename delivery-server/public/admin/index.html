@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Comida a domicilio · Administración</title>
+<style>
+  :root { --brand:#9FC0E6; --fill:#3D5A80; --soft:#2F3A4D; --bg:#141A2A; --card:#222A38; --text:#E0FBFC; --muted:#98C1D9; --line:rgba(255,255,255,.1); --ok:#4ADE80; --bad:#FCA5A5; color-scheme:dark }
+  * { box-sizing:border-box } body { margin:0; font:15px/1.45 'Helvetica Neue',Helvetica,-apple-system,Arial,sans-serif; background:var(--bg); color:var(--text) }
+  header { background:var(--card); border-bottom:1px solid var(--line); padding:12px 20px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; position:sticky; top:0; z-index:5 }
+  header b { font-size:17px; margin-right:auto } main { max-width:1080px; margin:0 auto; padding:20px }
+  button { font:inherit; font-weight:600; border:1.5px solid var(--fill); background:var(--fill); color:#fff; border-radius:10px; padding:8px 14px; cursor:pointer }
+  button.alt { background:none; border-color:var(--brand); color:var(--brand) } button.nav { border-color:transparent; background:none; color:var(--muted) } button.nav.on { background:var(--soft); color:var(--brand) }
+  button.bad { background:none; color:var(--bad); border-color:var(--bad) } button:disabled { opacity:.5; cursor:default }
+  input,select,textarea { font:inherit; padding:9px 11px; border:1.5px solid var(--line); border-radius:10px; background:#1D2433; color:inherit; min-width:0 }
+  :focus-visible { outline:3px solid #60a5fa; outline-offset:1px }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:16px; margin-bottom:14px } .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap }
+  .muted { color:var(--muted); font-size:14px } h2 { font-size:18px; margin:22px 0 10px } h3 { font-size:15px; margin:0 0 8px }
+  .item { display:flex; gap:12px; align-items:center; width:100%; text-align:left; background:var(--card); color:inherit; border:1px solid var(--line); border-radius:14px; padding:12px 14px; margin-bottom:8px; font-weight:400 }
+  .item b { display:block } .grow { flex:1; min-width:0 } .tag { border-radius:9px; padding:3px 9px; font-size:12.5px; font-weight:700; white-space:nowrap }
+  .draft { background:var(--soft) } .pending { background:#4A3510; color:#FDE68A } .approved { background:#14432A; color:#BBF7D0 } .rejected,.suspended { background:#4C1D24; color:#FECACA }
+  .wrap { overflow-x:auto } table { border-collapse:collapse; width:100% } th { text-align:left; font-size:13px; color:var(--muted) } td,th { padding:7px 8px; border-bottom:1px solid var(--line) } td input[type=text],td input[type=number] { width:100% }
+  dl { display:grid; grid-template-columns:170px 1fr; gap:6px 12px; margin:0 } dt { color:var(--muted) } dd { margin:0; overflow-wrap:anywhere }
+  #toast { position:fixed; bottom:24px; left:50%; transform:translateX(-50%); background:#0A0D25; border:1px solid var(--line); color:#fff; padding:10px 18px; border-radius:20px; display:none; z-index:50; max-width:90% } #toast.er { background:#b91c1c }
+  #viewer { position:fixed; inset:0; background:rgba(10,13,37,.94); display:none; flex-direction:column; z-index:40 } #viewer > div { flex:1; overflow:auto; display:grid; place-items:center } #viewer img { max-width:100% } #viewer iframe { width:100%; height:100%; border:0; background:#fff }
+  .o-placed { background:#4A3510; color:#FDE68A } .o-preparing,.o-ready,.o-picked_up { background:#1E3A5F; color:#BFDBFE } .o-delivered { background:#14432A; color:#BBF7D0 } .o-cancelled,.o-rejected { background:#4C1D24; color:#FECACA }
+  .cols { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); gap:12px } .cols > .card { margin:0 } .cols + .card { margin-top:14px } a { color:var(--brand) }
+  dialog { border:1px solid var(--line); background:var(--card); border-radius:16px; padding:20px; width:min(420px,92vw); color:inherit } dialog::backdrop { background:rgba(0,0,0,.6) }
+  #nb,.nb { background:#b91c1c; color:#fff; border-radius:9px; padding:1px 7px; font-size:12px } [hidden] { display:none !important }
+  .embed header > b,.embed #logout { display:none }
+  @media (max-width:640px) { dl { grid-template-columns:1fr } dt { margin-top:6px } main { padding:14px } }
+</style>
+</head>
+<body>
+<header id="head" hidden><b>Comida a domicilio</b>
+  <button class="nav" data-tab="dash">Resumen</button><button class="nav" data-tab="orders">Pedidos <span id="nb" hidden></span></button><button class="nav" data-tab="list">Restaurantes</button><button class="nav" data-tab="riders">Riders</button><button class="nav" data-tab="customers">Clientes</button><button class="nav" data-tab="money">Dinero <span id="nm" class="nb" hidden></span></button><button class="nav" data-tab="promos">Promociones</button><button class="nav" data-tab="reviews">Valoraciones</button><button class="nav" data-tab="help">Ayuda <span id="nt" class="nb" hidden></span></button><button class="nav" data-tab="countries">Países y monedas</button><button class="nav" data-tab="cats">Tipos de comida</button><button class="nav" data-tab="plans">Planes y comisión</button><button class="nav" data-tab="app">Ajustes</button><button class="nav" data-tab="audit">Registro</button>
+  <button class="alt" id="logout">Salir</button></header>
+<main id="main"></main>
+<div id="viewer" role="dialog" aria-label="Documento"><div></div><p style="text-align:center;margin:12px"><button id="vclose">Cerrar</button></p></div>
+<div id="toast" role="status"></div>
+<script src="/delivery/socket.io/socket.io.js"></script>
+<script>
+'use strict';
+const API = '/delivery/api/admin', KEY = 'delivery-admin';
+// Abierto dentro del /admin de OldFace: la sesión llega en el # de la dirección y se quita de ella al momento
+const embed = window.top !== window, given = new URLSearchParams(location.hash.slice(1)).get('t');
+if (embed) document.documentElement.classList.add('embed');
+if (given) { sessionStorage.setItem(KEY, given); history.replaceState(null, '', location.pathname); }
+let token = sessionStorage.getItem(KEY) || '', tab = 'dash', filter = { status: '', q: '' };
+const $ = (s, r = document) => r.querySelector(s), main = $('#main');
+// Todo lo que escriben los restaurantes pasa por esc(): nunca se interpreta como HTML
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const STATUS = { draft: 'Sin terminar', pending: 'En revisión', approved: 'Aprobado', rejected: 'Por corregir', suspended: 'Suspendido' };
+const KINDS = { restaurant: 'Restaurante', fast_food: 'Comida rápida', cafe: 'Cafetería', bakery: 'Panadería o pastelería', other: 'Otro' };
+const DAYS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+const tag = (s, t) => `<span class="tag ${esc(s)}">${esc(t || STATUS[s] || s)}</span>`;
+const date = (ms) => (ms ? new Date(ms).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' }) : '—');
+const money = (c, cur) => { try { return new Intl.NumberFormat('es-ES', { style: 'currency', currency: cur }).format(c / 100); } catch { return `${c / 100} ${cur}`; } };
+let tt;
+function toast(msg, er) { const t = $('#toast'); t.textContent = msg; t.className = er ? 'er' : ''; t.style.display = 'block'; clearTimeout(tt); tt = setTimeout(() => { t.style.display = 'none'; }, 3500); }
+async function api(path, method = 'GET', body, blob) {
+  const r = await fetch(API + path, { method, headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body && JSON.stringify(body) });
+  if (r.ok) return blob ? r.blob() : r.json();
+  const e = await r.json().catch(() => ({}));
+  if (r.status === 401 && path !== '/login') { logout(); }
+  throw new Error(e.error || 'Error de conexión');
+}
+/** Ejecuta una acción con el botón bloqueado y enseña el error si falla */
+const act = (fn) => async (ev) => {
+  const b = ev?.currentTarget; if (b) b.disabled = true;
+  try { await fn(ev); } catch (e) { toast(e.message, true); } finally { if (b) b.disabled = false; }
+};
+const on = (sel, fn, root = main) => root.querySelectorAll(sel).forEach(el => el.addEventListener('click', act(fn)));
+
+function logout() { token = ''; sessionStorage.removeItem(KEY); disconnect(); login(); }
+function login() {
+  refresh = null;
+  // Dentro de /admin no se pide contraseña: se le pide a él otra sesión
+  if (embed) { main.innerHTML = '<p class="muted">Renovando la sesión…</p>'; parent.postMessage('delivery-session', '*'); return; }
+  $('#head').hidden = true;
+  main.innerHTML = `<form class="card" style="max-width:360px;margin:12vh auto;display:grid;gap:12px"><h2 style="margin:0">Comida a domicilio</h2><span class="muted">Entra con el administrador de OldFace</span>
+    <label>Email<input id="em" type="email" autocomplete="username" required style="width:100%"></label><label>Contraseña<input id="pw" type="password" autocomplete="current-password" required style="width:100%"></label><button>Entrar</button></form>`;
+  $('form').onsubmit = async (e) => {
+    e.preventDefault();
+    try { token = (await api('/login', 'POST', { email: $('#em').value, password: $('#pw').value })).token; sessionStorage.setItem(KEY, token); start(); }
+    catch (x) { toast(x.message, true); }
+  };
+}
+const VIEWS = { list, countries, cats, plans, app };
+function start() { if (!token) return login(); connect(); return show('dash'); }
+/** Cambia de sección. view: pintar otra cosa dentro de ella (la ficha de un restaurante) */
+async function show(t, view) {
+  tab = t; refresh = null; $('#head').hidden = false;
+  document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  main.innerHTML = '<p class="muted">Cargando…</p>';
+  try { await (view || VIEWS[t])(); } catch (e) { if (token) main.innerHTML = `<p>${esc(e.message)}</p>`; }
+}
+
+// ── Restaurantes ──
+async function list() {
+  const [s, { restaurants }] = await Promise.all([api('/summary'), api(`/restaurants?${new URLSearchParams(filter)}`)]);
+  if (tab !== 'list') return;
+  main.innerHTML = `<div class="row" style="margin-bottom:14px"><input id="q" type="search" placeholder="Nombre, titular o municipio" aria-label="Buscar" value="${esc(filter.q)}" style="flex:1">
+    <select id="st" aria-label="Estado"><option value="">Todos</option>${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${k === filter.status ? 'selected' : ''}>${v} (${s.byStatus[k] || 0})</option>`).join('')}</select></div>
+    ${s.documentsPending ? `<p class="muted">${s.documentsPending} documento(s) por revisar</p>` : ''}
+    ${restaurants.map(r => `<button class="item" data-id="${r.id}"><span class="grow"><b>${esc(r.name)}</b><span class="muted">${esc([KINDS[r.kind], r.city, r.country].filter(Boolean).join(' · '))} · ${r.submittedAt ? `enviado ${date(r.submittedAt)}` : `creado ${date(r.createdAt)}`}</span></span>${r.featured ? '<span title="Destacado">⭐</span>' : ''}${r.pendingDocs ? tag('pending', `${r.pendingDocs} doc.`) : ''}${tag(r.status)}</button>`).join('') || '<p class="muted">No hay restaurantes con ese filtro.</p>'}`;
+  $('#q').onchange = (e) => { filter.q = e.target.value; show('list'); };
+  $('#st').onchange = (e) => { filter.status = e.target.value; show('list'); };
+  on('[data-id]', (e) => openRestaurant(e.currentTarget.dataset.id));
+  refresh = () => { if (document.activeElement?.id !== 'q') list().catch(() => {}); };
+}
+async function detail({ restaurant: r, documentTypes }) {
+  refresh = null;
+  const { countries, plans } = await api('/config');
+  const cur = countries.find(c => c.code === r.country)?.price_currency || 'EUR';
+  const reload = (d) => detail(d), put = async (b) => reload(await api(`/restaurants/${r.id}`, 'PUT', b));
+  const dishes = r.menu.flatMap(s => s.products);
+  main.innerHTML = `<div class="row" style="margin-bottom:12px"><button class="alt" id="back">← Volver</button><h2 style="margin:0;flex:1">${esc(r.name)}</h2>${tag(r.status)}</div>
+    ${r.statusNote ? `<div class="card"><b>Motivo:</b> ${esc(r.statusNote)}</div>` : ''}
+    <div class="card"><h3>Gestión</h3><div class="row">${r.status === 'approved' ? `<button class="alt" id="pause">${r.accepting ? 'Pausar pedidos' : 'Reanudar pedidos'}</button>` : ''}<button class="alt" id="ords">Ver pedidos</button><button class="alt" id="mon">Saldo: ${money(r.balance, cur)}</button><button class="alt" id="rev">${ratingText(r)}</button>
+      ${['pending', 'suspended'].includes(r.status) ? '<button id="ok">Aprobar</button>' : ''}${r.status === 'pending' ? '<button class="bad" id="rej">Pedir correcciones</button>' : ''}${r.status !== 'suspended' ? '<button class="bad" id="sus">Suspender</button>' : ''}
+      <button class="bad" id="del" style="margin-left:auto">Borrar negocio</button></div></div>
+    <div class="card"><h3>Documentos</h3>${documentTypes.map(t => {
+      const d = r.documents.find(x => x.type_id === t.id);
+      return `<div class="row" style="padding:8px 0;border-top:1px solid var(--line)"><span class="grow"><b>${esc(t.name)}</b>${t.required ? '' : ' <span class="muted">opcional</span>'}<br><span class="muted">${d ? `${d.expires_at ? `válido hasta ${esc(d.expires_at)} · ` : ''}subido ${date(d.created_at)}${d.note ? ` · ${esc(d.note)}` : ''}` : 'Sin subir'}</span></span>
+        ${d ? `${d.expired ? tag('rejected', 'Caducado') : tag(d.status, { pending: 'Por revisar', approved: 'Aprobado', rejected: 'Rechazado' }[d.status])}<button class="alt" data-view="${d.id}">Ver</button>${d.status !== 'approved' && !d.expired ? `<button data-dok="${d.id}">Aprobar</button>` : ''}${d.status !== 'rejected' ? `<button class="bad" data-dno="${d.id}">Rechazar</button>` : ''}` : ''}</div>`;
+    }).join('')}</div>
+    <div class="card"><div class="row" style="margin-bottom:8px"><h3 class="grow" style="margin:0">Datos</h3><button class="alt" id="edd">Editar datos</button><button class="alt" id="edh">Editar horario</button></div><dl>${[['Tipo', KINDS[r.kind]], ['Titular', r.legalName], ['Número fiscal', r.taxId], ['Teléfono', r.phone], ['Email', r.email], ['Dirección', [r.address, r.city, r.country].filter(Boolean).join(', ')],
+      ['Indicaciones', r.addressNote], ['Descripción', r.description], ['Reparto', { oldface: 'Riders de OldFace', own: 'Repartidores propios', both: 'Los dos' }[r.deliveryMode] + (r.pickup ? ' · recogida en el local' : '')], ['Radio y preparación', `${r.radiusKm} km · ${r.prepMin} min`],
+      ['Pedido mínimo', money(r.minOrder, cur)], ['Horario', r.hours.map(h => `${DAYS[h.day]} ${h.open}–${h.close}`).join(', ')]].map(([k, v]) => `<dt>${k}</dt><dd>${esc(v || '—')}</dd>`).join('')}
+      <dt>Mapa</dt><dd>${r.lat != null ? `<a target="_blank" rel="noopener noreferrer" href="https://www.openstreetmap.org/?mlat=${Number(r.lat)}&mlon=${Number(r.lng)}#map=18/${Number(r.lat)}/${Number(r.lng)}">Ver ubicación</a>` : '—'}</dd></dl></div>
+    <div class="card"><h3>Comisión y plan</h3><p class="muted" style="margin-top:0">${r.subscription ? `Paga ${money(r.subscription.price, cur)} al mes · ${r.subscription.cancel ? 'termina' : 'se renueva'} el ${date(r.subscription.renewsAt)}. Si cambias el plan aquí, deja de pagar cuota.` : 'Si le pones aquí un plan con cuota, no la paga.'}</p><div class="row"><label>Plan <select id="plan">${plans.map(p => `<option value="${p.id}" ${p.id === r.planId ? 'selected' : ''}>${esc(p.name)} (${p.commission} %)</option>`).join('')}</select></label>
+      <label>Comisión propia (%) <input id="com" type="number" min="0" max="60" step="0.5" style="width:110px" placeholder="la del plan" value="${r.ownCommission ?? ''}"></label><label><input type="checkbox" id="feat" ${r.featured ? 'checked' : ''}> Destacado</label><button class="alt" id="savec">Guardar</button></div></div>
+    <div class="card"><h3>Carta (${dishes.length})</h3>${r.menu.map(s => `<p style="margin:10px 0 4px"><b>${esc(s.name)}</b></p>${s.products.map(p => `<div class="row" style="padding:4px 0">${p.photo ? `<img src="${esc(p.photo)}" alt="" width="44" height="44" style="object-fit:cover;border-radius:8px">` : ''}<span class="grow">${esc(p.name)} <span class="muted">${esc(p.description)}</span></span>${p.available ? money(p.price, cur) : 'Agotado'}<button class="alt" data-dish="${p.id}">Editar</button></div>`).join('')}`).join('') || '<span class="muted">Vacía</span>'}</div>`;
+  scrollTo(0, 0);
+  const why = (q) => ask(q, { input: 'Escribe el motivo', yes: 'Enviar' });
+  on('#pause', async () => reload(await api(`/restaurants/${r.id}/data`, 'PUT', { accepting: !r.accepting })));
+  on('#ords', () => showOrders({ restaurant: r.id, label: r.name }));
+  on('#mon', () => openAccount('restaurant', r.id));
+  on('#rev', () => showReviews({ restaurant: r.id, label: r.name }));
+  on('#edd', () => editData(r));
+  on('#edh', () => editHours(r));
+  on('[data-dish]', (e) => editDish(r, dishes.find(p => p.id === Number(e.currentTarget.dataset.dish))));
+  $('#back').onclick = () => show('list');
+  on('#ok', () => put({ status: 'approved' }));
+  on('#rej', async () => { const note = await why('¿Qué tiene que corregir? Lo verá el dueño del negocio.'); if (note) await put({ status: 'rejected', note }); });
+  on('#sus', async () => { const note = await why('Motivo de la suspensión. Lo verá el dueño del negocio.'); if (note) await put({ status: 'suspended', note }); });
+  on('#del', async () => { if (await ask(`¿Borrar "${r.name}" con su carta, fotos y documentos? No se puede deshacer.`, { yes: 'Borrar', bad: true })) { await api(`/restaurants/${r.id}`, 'DELETE'); toast('Negocio borrado'); show('list'); } });
+  on('#savec', async () => { const c = $('#com').value; await put({ planId: Number($('#plan').value), commission: c === '' ? null : Number(c), featured: $('#feat').checked }); toast('Guardado'); });
+  on('[data-view]', async (e) => view(await api(`/documents/${e.currentTarget.dataset.view}`, 'GET', null, true)));
+  on('[data-dok]', async (e) => reload(await api(`/documents/${e.currentTarget.dataset.dok}`, 'PUT', { status: 'approved' })));
+  on('[data-dno]', async (e) => { const id = e.currentTarget.dataset.dno, note = await why('¿Qué está mal en este documento? Lo verá el dueño.'); if (note) reload(await api(`/documents/${id}`, 'PUT', { status: 'rejected', note })); });
+}
+let vurl;
+function view(blob) {
+  vurl = URL.createObjectURL(blob);
+  const el = document.createElement(blob.type === 'application/pdf' ? 'iframe' : 'img'); el.src = vurl; el.title = el.alt = 'Documento';
+  $('#viewer > div').replaceChildren(el); $('#viewer').style.display = 'flex';
+}
+function closeView() { $('#viewer').style.display = 'none'; $('#viewer > div').replaceChildren(); if (vurl) URL.revokeObjectURL(vurl); vurl = null; }
+$('#vclose').onclick = closeView;
+addEventListener('keydown', e => { if (e.key === 'Escape') closeView(); });
+
+// ── Configuración ──
+let payCountry = '';
+async function countries() {
+  const { countries: cs, card } = await api('/config');
+  main.innerHTML = `<h2>Países y monedas</h2><p class="muted">El restaurante pone sus precios en la primera moneda; el cliente los ve en la segunda. Si son distintas (Venezuela), actualiza la tasa cada día. El envío es lo que paga el cliente cuando reparte un rider de OldFace, y lo siguiente, lo que gana el rider por cada entrega; todo en la moneda de los precios.</p>
+    <div class="card wrap"><table><tr><th>País</th><th>Precios en</th><th>Cliente ve</th><th>Tasa</th><th>Envío fijo</th><th>+ por km</th><th>Rider fijo</th><th>+ por km</th><th>Tarjeta</th><th>Pago Móvil</th><th>Activo</th><th></th></tr>${cs.map(c => `<tr data-c="${esc(c.code)}"><td>${esc(c.name)}</td>
+      <td><input type="text" class="pc" maxlength="3" aria-label="Moneda de los precios" value="${esc(c.price_currency)}" style="width:70px"></td><td><input type="text" class="cu" maxlength="3" aria-label="Moneda del cliente" value="${esc(c.currency)}" style="width:70px"></td>
+      <td><input type="number" class="ra" step="any" min="0" aria-label="Tasa" value="${c.rate ?? ''}" style="width:86px" ${c.currency === c.price_currency ? 'disabled' : ''}>${c.rate_at ? `<br><span class="muted">${date(c.rate_at)}</span>` : c.currency !== c.price_currency && !c.rate ? '<br><span style="color:var(--bad)">Falta la tasa</span>' : ''}</td>
+      <td><input type="number" class="fb" min="0" step="0.01" aria-label="Envío fijo" value="${c.delivery_base / 100}" style="width:74px"></td><td><input type="number" class="fk" min="0" step="0.01" aria-label="Envío por km" value="${c.delivery_km / 100}" style="width:74px"></td><td><input type="number" class="rb" min="0" step="0.01" aria-label="Fijo del rider" value="${c.rider_base / 100}" style="width:74px"></td><td><input type="number" class="rk" min="0" step="0.01" aria-label="Rider por km" value="${c.rider_km / 100}" style="width:74px"></td>
+      <td><input type="checkbox" class="ca" aria-label="Tarjeta" ${c.card ? 'checked' : ''}></td><td><input type="checkbox" class="mo" aria-label="Pago Móvil" ${c.mobile_pay ? 'checked' : ''}></td><td><input type="checkbox" class="ac" aria-label="Activo" ${c.active ? 'checked' : ''}></td><td><button class="alt sv">Guardar</button></td></tr>`).join('')}</table></div>
+    ${card ? '' : '<p style="color:var(--bad)">El pago con tarjeta está apagado en todos los países: faltan las claves de Stripe en el servidor.</p>'}
+    <h2>Cómo pagan a OldFace los riders y restaurantes</h2><p class="muted">Lo ven cuando deben dinero (por ejemplo, el efectivo cobrado) y quieren pagarlo por transferencia. Escribe el titular, el banco y la cuenta.</p>
+    <div class="card" style="display:grid;gap:10px;max-width:560px"><label>País<br><select id="pic" style="width:100%">${cs.filter(c => c.active).map(c => `<option value="${esc(c.code)}">${esc(c.name)}${c.pay_info ? ' ✓' : ''}</option>`).join('')}</select></label><label>Datos para el pago<br><textarea id="pii" rows="4" maxlength="400" style="width:100%"></textarea></label><button id="pis">Guardar</button></div>`;
+  const info = () => { $('#pii').value = cs.find(c => c.code === $('#pic').value)?.pay_info || ''; };
+  if (payCountry) $('#pic').value = payCountry;
+  $('#pic').onchange = info; info();
+  on('#pis', async () => { payCountry = $('#pic').value; await api(`/countries/${payCountry}`, 'PUT', { pay_info: $('#pii').value }); toast('Guardado'); show('countries'); });
+  main.querySelectorAll('[data-c]').forEach(tr => {
+    const same = () => { $('.ra', tr).disabled = $('.pc', tr).value.toUpperCase() === $('.cu', tr).value.toUpperCase(); };
+    $('.pc', tr).oninput = $('.cu', tr).oninput = same;
+    $('.sv', tr).addEventListener('click', act(async () => {
+      const ra = $('.ra', tr);
+      await api(`/countries/${tr.dataset.c}`, 'PUT', { price_currency: $('.pc', tr).value.trim().toUpperCase(), currency: $('.cu', tr).value.trim().toUpperCase(), active: $('.ac', tr).checked, card: $('.ca', tr).checked, mobile_pay: $('.mo', tr).checked, delivery_base: Math.round(Number($('.fb', tr).value) * 100), delivery_km: Math.round(Number($('.fk', tr).value) * 100), rider_base: Math.round(Number($('.rb', tr).value) * 100), rider_km: Math.round(Number($('.rk', tr).value) * 100), ...(!ra.disabled && ra.value ? { rate: Number(ra.value) } : {}) });
+      toast('Guardado'); show('countries');
+    }));
+  });
+}
+async function cats() {
+  const { categories } = await api('/config');
+  const line = (c) => `<tr data-k="${c.id || ''}"><td><input type="text" class="ic" maxlength="8" aria-label="Icono" value="${esc(c.icon)}" style="width:64px"></td><td><input type="text" class="na" maxlength="40" aria-label="Nombre" placeholder="Nuevo tipo de comida" value="${esc(c.name)}"></td>
+    <td><input type="number" class="so" min="0" aria-label="Orden" value="${c.sort_order}" style="width:80px"></td><td><input type="checkbox" class="ac" aria-label="Activo" ${c.active ? 'checked' : ''}></td><td><button class="alt sv">${c.id ? 'Guardar' : 'Añadir'}</button></td></tr>`;
+  main.innerHTML = `<h2>Tipos de comida</h2><div class="card wrap"><table><tr><th>Icono</th><th>Nombre</th><th>Orden</th><th>Activo</th><th></th></tr>${categories.map(line).join('')}${line({ name: '', icon: '', sort_order: categories.length, active: 1 })}</table></div>`;
+  main.querySelectorAll('[data-k]').forEach(tr => $('.sv', tr).addEventListener('click', act(async () => {
+    const id = tr.dataset.k;
+    await api(`/categories${id ? `/${id}` : ''}`, id ? 'PUT' : 'POST', { name: $('.na', tr).value, icon: $('.ic', tr).value, sort_order: Number($('.so', tr).value), active: $('.ac', tr).checked });
+    toast('Guardado'); show('cats');
+  })));
+}
+async function plans() {
+  const { plans: ps } = await api('/config');
+  const form = (p) => `<div class="card" data-p="${p.id || ''}"><h3>${p.id ? esc(p.name) : 'Nuevo plan'}</h3><div class="row"><label>Nombre<br><input type="text" class="na" maxlength="40" value="${esc(p.name)}"></label><label>€ al mes<br><input type="number" class="eu" min="0" step="0.01" value="${p.price_eur / 100}" style="width:100px"></label>
+    <label>$ al mes<br><input type="number" class="us" min="0" step="0.01" value="${p.price_usd / 100}" style="width:100px"></label><label>Comisión %<br><input type="number" class="co" min="0" max="60" step="0.5" value="${p.commission}" style="width:100px"></label>
+    <label><input type="checkbox" class="fe" ${p.featured ? 'checked' : ''}> Sale destacado</label><label><input type="checkbox" class="ac" ${p.active ? 'checked' : ''}> Activo</label></div>
+    <label style="display:block;margin:10px 0">Ventajas<br><input type="text" class="pe" maxlength="200" value="${esc(p.perks)}" style="width:100%"></label><button class="alt sv">${p.id ? 'Guardar' : 'Crear plan'}</button></div>`;
+  main.innerHTML = `<h2>Planes y comisión</h2><p class="muted">La cuota se cobra cada mes del saldo del restaurante. Si no tiene saldo, se le avisa y a los 5 días vuelve al plan sin cuota.</p>${ps.map(form).join('')}${form({ name: '', perks: '', price_eur: 0, price_usd: 0, commission: 20, featured: 0, active: 1 })}`;
+  main.querySelectorAll('[data-p]').forEach(el => $('.sv', el).addEventListener('click', act(async () => {
+    const id = el.dataset.p, n = (c) => Number($(c, el).value);
+    await api(`/plans${id ? `/${id}` : ''}`, id ? 'PUT' : 'POST', { name: $('.na', el).value, perks: $('.pe', el).value, price_eur: Math.round(n('.eu') * 100), price_usd: Math.round(n('.us') * 100), commission: n('.co'), featured: $('.fe', el).checked, active: $('.ac', el).checked });
+    toast('Guardado'); show('plans');
+  })));
+}
+async function app() {
+  const { app: s } = await api('/config');
+  main.innerHTML = `<h2>Ajustes</h2><div class="card" style="display:grid;gap:12px;max-width:460px"><label>Nombre<br><input type="text" id="an" maxlength="40" style="width:100%" value="${esc(s.name)}"></label><label>Email de soporte<br><input id="ae" type="email" style="width:100%" value="${esc(s.supportEmail)}"></label>
+    <label><input type="checkbox" id="am" ${s.maintenance ? 'checked' : ''}> En mantenimiento (nadie puede entrar en la app)</label><label>Minutos que tiene el restaurante para aceptar un pedido<br><input type="number" id="at" min="3" max="60" style="width:110px" value="${s.acceptMinutes ?? 10}"><br><span class="muted">Si no responde, el pedido se cancela solo y se avisa al cliente.</span></label><label>Distancia máxima para buscar riders (km desde el restaurante)<br><input type="number" id="ak" min="1" max="30" step="0.5" style="width:110px" value="${s.searchKm ?? 6}"></label><label>Segundos que tiene un rider para aceptar un pedido<br><input type="number" id="ao" min="20" max="120" style="width:110px" value="${s.offerSeconds ?? 40}"><br><span class="muted">Si no contesta, se ofrece al siguiente más cercano.</span></label><label>Mínimo para retirar dinero<br><input type="number" id="mp" min="1" step="0.01" style="width:110px" value="${(s.minPayout ?? 1000) / 100}"></label><label>Efectivo máximo que puede deber un rider<br><input type="number" id="mr" min="10" step="1" style="width:110px" value="${(s.riderDebt ?? 10000) / 100}"><br><span class="muted">Al llegar, solo recibe pedidos ya pagados hasta que pague. En la moneda de los precios de su país.</span></label><button id="as">Guardar</button></div><p class="muted">Para enseñar u ocultar el botón del menú de OldFace usa el panel principal (/admin).</p>`;
+  on('#as', async () => { await api('/app', 'PUT', { name: $('#an').value, supportEmail: $('#ae').value, acceptMinutes: Number($('#at').value), searchKm: Number($('#ak').value), offerSeconds: Number($('#ao').value), minPayout: Math.round(Number($('#mp').value) * 100), riderDebt: Math.round(Number($('#mr').value) * 100), maintenance: $('#am').checked }); toast('Guardado'); });
+}
+document.querySelectorAll('[data-tab]').forEach(b => { b.onclick = () => show(b.dataset.tab); });
+$('#logout').onclick = logout;
+</script>
+<script src="money.js"></script>
+<script src="more.js"></script>
+<script src="ops.js"></script>
+</body>
+</html>

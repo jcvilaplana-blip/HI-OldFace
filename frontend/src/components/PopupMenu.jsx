@@ -1,7 +1,7 @@
 /**
  * PopupMenu — Menú emergente OldFace
  * Mismo aspecto que la pantalla principal (fondo azul grisáceo, tarjetas blancas, iconos con aro de color): buscador,
- * 4 acciones destacadas (Directo, Social, Taxi, Poll) y la sección "Comunicación"
+ * acciones destacadas (Directo, Social, Taxi, Comida a domicilio, Poll) y la sección "Comunicación"
  * en 2 columnas. Las acciones marcadas como 'soon' (Archivos) se desarrollarán más adelante.
  */
 import React, { useEffect, useRef, useState } from 'react';
@@ -65,6 +65,12 @@ const ITEMS = {
          M10 4h4l.5 3h-5l.5-3z"/>
       <circle cx="8" cy="15" r="0.8" fill="currentColor" stroke-width="1"/>
       <circle cx="16" cy="15" r="0.8" fill="currentColor" stroke-width="1"/>`
+  },
+  delivery: {
+    label: tr('Comida'),
+    route: '/comida',
+    icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"
+      d="M7 3v7a2 2 0 01-4 0V3M5 12v9M5 3v5M20 21V3c-2.5.8-4 3.6-4 7.5 0 2.2 1.2 3.5 4 3.5"/>`
   },
   poll: {
     label: tr('Poll'),
@@ -136,23 +142,24 @@ ITEMS.videocalls.label = tr('Video');
 
 // Subtítulo de cada acción
 const SUBTITLES = {
-  directo: 'Emite en vivo', social: 'Tu feed', taxi: 'Pide viaje', poll: 'Encuestas',
+  directo: 'Emite en vivo', social: 'Tu feed', taxi: 'Pide viaje', delivery: 'A domicilio', poll: 'Encuestas',
   calls: 'Voz', videocalls: 'Con cámara', chats: 'Mensajes', groups: 'Tus grupos',
   contacts: 'Agenda', karaoke: 'Canta', settings: 'Tu cuenta', archived: 'Fotos y docs',
 };
 
-// Destacadas (tarjetas de color, 2 × 2) y sección "Comunicación" (2 columnas)
-const FEATURED = ['directo', 'social', 'taxi', 'poll'];
+// Destacadas (tarjetas de color, en 2 columnas; Comida a domicilio siempre a la derecha de Taxi) y sección "Comunicación" (2 columnas)
+const FEATURED = ['directo', 'social', 'taxi', 'delivery', 'poll'];
 const COMMUNICATION = ['calls', 'videocalls', 'chats', 'groups', 'contacts', 'karaoke', 'settings', 'archived'];
 
 // Apps que el administrador puede ocultar desde /admin (GET /app/features). Hasta saberlo se usa lo último que dijo
 // el servidor; la primera vez, ocultas (así no aparecen y desaparecen al abrir el menú).
 const BACKEND = import.meta.env.VITE_BACKEND_URL;
-const HIDEABLE = ['social', 'karaoke', 'poll'];
+const HIDEABLE = ['social', 'karaoke', 'poll', 'delivery'];
+const HIDDEN = { social: false, karaoke: false, poll: false, delivery: false };
 const FEATURES_KEY = 'oldface-features';
 function cachedFeatures() {
-  try { return { social: false, karaoke: false, poll: false, ...JSON.parse(localStorage.getItem(FEATURES_KEY) || '{}') }; }
-  catch { return { social: false, karaoke: false, poll: false }; }
+  try { return { ...HIDDEN, ...JSON.parse(localStorage.getItem(FEATURES_KEY) || '{}') }; }
+  catch { return HIDDEN; }
 }
 
 // ─── Componente principal ───────────────────────────────────────────────────
@@ -182,6 +189,10 @@ export default function PopupMenu({ onClose, onGroups }) {
   const matches = (id) => (!HIDEABLE.includes(id) || features[id] === true)
     && (!q || norm(ITEMS[id].label).includes(q) || norm(tr(SUBTITLES[id])).includes(q));
   const featured = FEATURED.filter(matches);
+  // Tarjeta a todo el ancho: la última si queda suelta y, para que Taxi y Comida a domicilio compartan fila, la de antes de Taxi
+  const taxiAt = featured.indexOf('taxi');
+  const before = featured[taxiAt + 1] === 'delivery' && taxiAt % 2 === 1 ? taxiAt - 1 : -1;
+  const lastAlone = (featured.length + (before >= 0 ? 1 : 0)) % 2 === 1;
   const communication = COMMUNICATION.filter(matches);
 
   useEffect(() => {
@@ -258,14 +269,14 @@ export default function PopupMenu({ onClose, onGroups }) {
           {/* Buscador (el mismo de Chats y Contactos) */}
           <SearchBox value={query} onChange={setQuery} T={T} placeholder={tr('Buscar acción…')} style={{ margin: '0 0 6px' }} />
 
-          {/* Destacadas: tarjetas 2 × 2 (icono pequeño con el nombre al lado) */}
+          {/* Destacadas: tarjetas en 2 columnas (icono pequeño con el nombre al lado) */}
           {featured.length > 0 && (
             <>
               <MenuLabel T={T}>{tr('DESTACADAS')}</MenuLabel>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                 {featured.map((id, i) => (
                   <FeaturedCard key={id} id={id} item={ITEMS[id]} isDark={isDark} T={T} onClick={() => handleItem(ITEMS[id])}
-                    wide={featured.length % 2 === 1 && i === featured.length - 1} />
+                    wide={i === before || (lastAlone && i === featured.length - 1)} />
                 ))}
               </div>
             </>
@@ -305,7 +316,7 @@ export default function PopupMenu({ onClose, onGroups }) {
 
 // Color del aro de cada acción (como el aro de cada contacto en la pantalla principal)
 const RING = {
-  directo: '#EF4444', social: '#FF7A1A', taxi: '#EAB308', poll: '#22C55E',
+  directo: '#EF4444', social: '#FF7A1A', taxi: '#EAB308', delivery: '#C73E1D', poll: '#22C55E',
   calls: '#22C55E', videocalls: '#0EA5E9', chats: '#4F7CC4', groups: '#818CF8',
   contacts: '#14B8A6', karaoke: '#EC4899', settings: '#64748B', archived: '#A855F7',
 };

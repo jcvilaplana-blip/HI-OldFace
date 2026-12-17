@@ -61,6 +61,31 @@ async function search(q, { lat, lng, lang = 'es', limit = 8 } = {}) {
   return (d.features || []).map(toPlace).filter(p => !seen.has(p.address) && seen.add(p.address));
 }
 
+/** Municipios que coinciden con `q` → [{ id (objeto de OSM), name, lat, lng }]; `bbox` "oeste,sur,este,norte" */
+async function cities(q, { lat, lng, bbox, limit = 30 } = {}) {
+  const u = new URL(`${PHOTON}/api`);
+  u.searchParams.set('q', q); u.searchParams.set('limit', String(limit)); u.searchParams.set('layer', 'city');
+  if (bbox) u.searchParams.set('bbox', bbox);
+  if (Number.isFinite(lat) && Number.isFinite(lng)) { u.searchParams.set('lat', lat); u.searchParams.set('lon', lng); }
+  const d = await fetchJson(u.href, {}, 5000);
+  return (d.features || []).filter(f => f.properties?.name && f.properties.osm_id)
+    .map(f => ({ id: `${f.properties.osm_type}${f.properties.osm_id}`, name: f.properties.name, lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0] }));
+}
+
+/** Nombre del municipio en el que está un punto (o null) */
+async function cityAt(lat, lng) {
+  for (const radius of [1, 15]) {   // en el campo puede no haber nada a menos de 1 km
+    const u = new URL(`${PHOTON}/reverse`);
+    u.searchParams.set('lat', lat); u.searchParams.set('lon', lng); u.searchParams.set('limit', '5'); u.searchParams.set('radius', String(radius));
+    const d = await fetchJson(u.href, {}, 4000);
+    for (const { properties: p = {} } of d.features || []) {
+      const name = p.type === 'city' ? p.name : p.city;
+      if (name) return name;
+    }
+  }
+  return null;
+}
+
 /** Dirección de un punto (geocodificación inversa) */
 async function reverse(lat, lng, { lang = 'es' } = {}) {
   try {
@@ -76,4 +101,4 @@ const round = (n, d) => Math.round(n * 10 ** d) / 10 ** d;
 // Idiomas que admite la base de datos de Photon; sin `lang` devuelve los nombres locales (español en España/LatAm)
 const PHOTON_LANGS = ['en', 'de', 'fr'];
 
-module.exports = { route, search, reverse };
+module.exports = { route, search, reverse, cities, cityAt };

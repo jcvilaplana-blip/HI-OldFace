@@ -23,6 +23,8 @@ oldface-app/
 │   └── android/              ← Proyecto Android (NO está en git: se genera con Capacitor)
 ├── rtc-server/               ← Servidor RTC propio (Socket.IO + mediasoup), servicio systemd
 ├── taxi-server/ · taxi-admin/ ← Módulo de taxi (API + panel /taxi/admin)
+├── delivery-server/          ← Comida a domicilio (API + panel /delivery/admin); se instala con setup-vps.sh
+├── riders-app/               ← App Android "Riders OldFace"
 └── docs/webrtc/PLAN.md       ← Plan de la migración a WebRTC propio (completada)
 ```
 

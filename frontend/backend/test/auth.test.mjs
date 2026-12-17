@@ -149,6 +149,13 @@ try {
     check('registro de llamadas: solo el suyo', (await call('GET', '/call-log', null, as(B))).body.calls?.length === 0);
     check('Carlos no registra su móvil en la cuenta de Ana → 403', (await call('POST', '/register-fcm-token', { userId: A, token: 'fcm-C' }, as(C))).status === 403);
 
+    // App Riders OldFace: misma cuenta, avisos aparte
+    const push = (app) => call('POST', '/internal/push', { userId: D, title: 'x', app }, { 'x-internal-secret': SECRET });
+    check('rider: ajeno no registra su móvil → 403', (await call('POST', '/register-fcm-token', { userId: D, token: 'fcm-R', app: 'riders' }, as(C))).status === 403);
+    check('rider: registra su móvil', (await call('POST', '/register-fcm-token', { userId: D, token: 'fcm-R', app: 'riders' }, as(D))).status === 200);
+    check('rider: los avisos de OldFace no van a la app de riders', (await push()).body.reason === 'sin token FCM');
+    check('rider: los suyos sí', (await push('riders')).body.success === true);
+
     // Renovar la sesión (/rtc-token)
     const rt = (body, h) => call('POST', '/rtc-token', body, h);
     check('rtc-token sin dispositivo ni token (cuenta sin dispositivos) → 401', (await rt({ userId: D })).status === 401);

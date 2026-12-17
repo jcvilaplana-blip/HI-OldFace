@@ -65,6 +65,7 @@ import { useUserAvatar } from './utils/userAvatar';
 import { tr } from './i18n';
 // El taxi (mapa MapLibre) se carga solo al abrirlo
 const TaxiPage = React.lazy(() => import('./pages/taxi/TaxiPage.jsx'));
+const DeliveryPage = React.lazy(() => import('./pages/delivery/DeliveryPage.jsx'));   // Comida a domicilio
 
 const BRAND = '#3D5A80';
 
@@ -448,6 +449,12 @@ export default function AppRoot() {
                 if (window.location.pathname !== '/taxi') window.location.href = '/taxi';
                 return;
               }
+              if (data.type === 'delivery') {
+                // Aviso de Comida a domicilio → el pedido, el negocio o la portada
+                const ok = (v) => /^\d+$/.test(v || '');
+                window.location.href = ok(data.ticketId) ? `/comida/ayuda/${data.ticketId}` : ok(data.orderId) ? `/comida/pedido/${data.orderId}` : ok(data.restaurantId) ? `/comida/negocio/${data.restaurantId}${['orders', 'money'].includes(data.tab) ? `?tab=${data.tab}` : ''}` : '/comida';
+                return;
+              }
               if (data.type === 'live' && data.directoId) {
                 // "X está en directo" → abrir el directo
                 window.location.href = `/directo/${encodeURIComponent(data.directoId)}/live`;
@@ -808,6 +815,7 @@ function AppShell() {
         <Route path="/karaoke/cantar/:songId"  element={<ProtectedRoute><KaraokeSingPage /></ProtectedRoute>} />
         <Route path="/karaoke/sala/:roomId"    element={<ProtectedRoute><KaraokeRoomPage /></ProtectedRoute>} />
         <Route path="/taxi" element={<ProtectedRoute><React.Suspense fallback={<div style={{ position: 'fixed', inset: 0, background: '#f1f5f9' }} />}><TaxiPage /></React.Suspense></ProtectedRoute>} />
+        <Route path="/comida/*" element={<ProtectedRoute><React.Suspense fallback={<div style={{ position: 'fixed', inset: 0, background: 'var(--dl-bg)' }} />}><DeliveryPage /></React.Suspense></ProtectedRoute>} />
         {/* La pantalla de la llamada la pinta CallLayer (debajo); aquí solo se reserva la ruta */}
         <Route path="/video-call/:userId" element={<ProtectedRoute>{null}</ProtectedRoute>} />
         <Route path="/call/:userId"        element={<ProtectedRoute>{null}</ProtectedRoute>} />

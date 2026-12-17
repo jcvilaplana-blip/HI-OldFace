@@ -278,6 +278,9 @@
         <div class="nav-item" data-sec="social" onclick="showSection('social')">
           <span class="ico">✨</span> Social
         </div>
+        <div class="nav-item" data-sec="delivery" onclick="showSection('delivery')">
+          <span class="ico">🍽️</span> Comida a domicilio
+        </div>
       </nav>
       <div class="sb-footer">
         <div class="admin-info"><strong>williamduarte0412</strong><br>Administrador</div>
@@ -292,6 +295,12 @@
         <div class="topbar-meta" id="topbar-date"></div>
       </div>
       <div class="content">
+
+        <!-- ── COMIDA A DOMICILIO ── -->
+        <div class="section" id="s-delivery">
+          <p id="dlv-msg" class="stat-sub" role="status"></p>
+          <iframe id="dlv-frame" title="Comida a domicilio" allow="autoplay" style="display:none;width:100%;height:calc(100vh - 130px);border:0;border-radius:14px;background:#141A2A"></iframe>
+        </div>
 
         <!-- ── OVERVIEW ── -->
         <div class="section active" id="s-overview">
@@ -808,6 +817,8 @@ async function doLogin() {
 }
 
 function doLogout() {
+  // También se cierra el panel de comida que estaba abierto dentro
+  const dlv = document.getElementById('dlv-frame'); dlv.removeAttribute('src'); dlv.style.display = 'none'; sessionStorage.removeItem('delivery-admin');
   TOKEN = ''; sessionStorage.removeItem('adm_tok');
   showLogin();
   document.getElementById('l-pass').value = '';
@@ -824,7 +835,7 @@ async function initDashboard() {
 }
 
 // ── Apps del menú emergente: Mostrar / Ocultar ───────────────
-const FEATURE_NAMES = { social: '✨ Social', karaoke: '🎤 Karaoke', poll: '📊 Poll (encuestas)' };
+const FEATURE_NAMES = { social: '✨ Social', karaoke: '🎤 Karaoke', poll: '📊 Poll (encuestas)', delivery: '🍽️ Comida a domicilio' };
 async function loadFeatures() {
   try { renderFeatures(await apiP('/api/admin/features')); }
   catch (e) { set('feat-list', ''); toast(e.message, 'er'); }
@@ -858,7 +869,7 @@ async function loadChats()  { try { const d = await api('/api/admin/chats'); ren
 async function loadCalls()  { try { const d = await api('/api/admin/calls'); renderCalls(d.calls||[]); } catch(e){ renderCalls([]); } }
 
 // ── Navigation ───────────────────────────────────────────────
-const TITLES = { overview:'Resumen', users:'Usuarios', plans:'Planes', chats:'Chats', calls:'Llamadas', polls:'Encuestas', karaoke:'Karaoke', directos:'Directos', social:'Social' };
+const TITLES = { overview:'Resumen', users:'Usuarios', plans:'Planes', chats:'Chats', calls:'Llamadas', polls:'Encuestas', karaoke:'Karaoke', directos:'Directos', social:'Social', delivery:'Comida a domicilio' };
 
 function showSection(id) {
   document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
@@ -873,7 +884,21 @@ function showSection(id) {
   if (id === 'karaoke') loadKaraokeSection();
   if (id === 'directos') { loadLiveSettings(); loadLiveRecs(); loadLivePay(); }
   if (id === 'social') loadSocial();
+  if (id === 'delivery') loadDelivery();
 }
+
+// ── Comida a domicilio: su panel (delivery-server) dentro de este, con la misma sesión ──
+async function loadDelivery(renew) {
+  const f = document.getElementById('dlv-frame'), m = document.getElementById('dlv-msg');
+  if (f.src && !renew) return;
+  try {
+    const { token, url } = await apiP('/api/admin/delivery-token', { method: 'POST' });
+    m.textContent = '';
+    f.style.display = 'block';
+    f.src = `${url}?v=${Date.now()}#t=${token}`;
+  } catch (e) { f.style.display = 'none'; m.textContent = `${e.message}. Vuelve a abrir esta sección para reintentar.`; }
+}
+addEventListener('message', e => { if (e.data === 'delivery-session' && e.source === document.getElementById('dlv-frame').contentWindow) loadDelivery(true); });
 
 // ── Social: denuncias, canales (verificado / suspendido) y publicaciones (retirar / borrar) ──
 let socialChannels = [];
@@ -1149,7 +1174,7 @@ function renderUsersTable(list) {
         ${u.avatar ? `<img src="${u.avatar}" class="av" />` : `<div class="av">${init}</div>`}
         <div><div class="un">${esc(u.name)}</div><div class="up">${esc(u.id)}</div></div>
       </div></td>
-      <td>${esc(u.phone)}</td>
+      <td>${esc(u.phone)}<div class="up">${u.email ? esc(u.email) : '⚠️ Sin email: no puede volver a entrar'}</div></td>
       <td><span class="badge b-${u.plan}">${u.plan}</span></td>
       <td>${u.msgCount||0}</td>
       <td>${u.lastSeen ? fmtD(u.lastSeen) : '—'}</td>
@@ -1160,6 +1185,7 @@ function renderUsersTable(list) {
           <option value="member" ${u.plan==='member'?'selected':''}>Member</option>
           <option value="premium" ${u.plan==='premium'?'selected':''}>Premium</option>
         </select>
+        <button class="btn-ic" onclick="changeEmail('${u.id}')" title="Cambiar email">✉️</button>
         <button class="btn-ic del" onclick="deleteUser('${u.id}','${esc(u.name)}')" title="Eliminar">🗑️</button>
       </td>
     </tr>`;
@@ -1174,6 +1200,20 @@ async function changePlan(userId, plan) {
     toast('Plan actualizado → ' + plan, 'ok');
     await loadStats(); renderOverview(); renderPlanCards();
   } catch(e) { toast('Error al cambiar plan', 'er'); }
+}
+
+// Con ese email se entra en la cuenta: comprobar antes que quien lo pide es su dueño
+async function changeEmail(userId) {
+  const u = users.find(u => u.id === userId);
+  const email = prompt(`Email nuevo de ${u?.name || userId} (${u?.phone || ''}).\n\nQuien tenga ese email podrá entrar en la cuenta: asegúrate de que lo pide su dueño.`, u?.email || '');
+  if (!email || email === u?.email) return;
+  try {
+    const r = await api(`/api/admin/users/${encodeURIComponent(userId)}/email`, { method:'PUT', body:JSON.stringify({ email }) });
+    if (r?.error) return toast(r.error, 'er');
+    if (u) u.email = r.email;
+    renderUsersTable(users);
+    toast('Email cambiado', 'ok');
+  } catch(e) { toast(e.message || 'Error al cambiar el email', 'er'); }
 }
 
 async function deleteUser(userId, name) {

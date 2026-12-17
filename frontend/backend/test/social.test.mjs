@@ -61,6 +61,19 @@ const rtcSrv = http.createServer((req, res) => {
 });
 await new Promise(r => rtcSrv.listen(0, '127.0.0.1', r));
 env.RTC_INTERNAL_URL = `http://127.0.0.1:${rtcSrv.address().port}`;
+// Buscador de municipios simulado (API interna del taxi)
+let mapsDown = false;
+const TOWNS = [{ id: 'R1', name: 'Castellar de Santiago', lat: 38.539, lng: -3.296 }, { id: 'R2', name: 'Castellar del Vallès', lat: 41.61, lng: 2.08 }, { id: 'R3', name: 'Barcelona', lat: 41.383, lng: 2.177 }];
+const taxiSrv = http.createServer((req, res) => {
+  const u = new URL(req.url, 'http://x'), q = u.searchParams;
+  const ok = !mapsDown && req.headers['x-internal-secret'] === SECRET;
+  const near = TOWNS.find(t => Math.hypot(t.lat - q.get('lat'), t.lng - q.get('lng')) < 0.05);
+  res.writeHead(ok ? 200 : 503, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(!ok ? {} : u.pathname.endsWith('/city-at') ? { name: near?.name || null }
+    : { cities: TOWNS.filter(t => t.name.toLowerCase().startsWith(q.get('q').toLowerCase())) }));
+});
+await new Promise(r => taxiSrv.listen(0, '127.0.0.1', r));
+env.TAXI_INTERNAL_URL = `http://127.0.0.1:${taxiSrv.address().port}`;
 const srv = spawn(process.execPath, ['server.js'], { cwd: DIR, env, stdio: ['ignore', 'pipe', 'pipe'] });
 let log = ''; srv.stdout.on('data', d => log += d); srv.stderr.on('data', d => log += d);
 
@@ -336,6 +349,84 @@ try {
     check('vídeo: 720×1280', /720x1280/.test(info));
   } else console.log('SIN ffmpeg: se omiten las miniaturas');
 
+  // ── Ubicación: publicaciones dirigidas a un país, una provincia o un municipio ──
+  const zoneReq = (uid, body) => call('PUT', '/social/zone', { userId: uid, ...body }, as(uid));
+  const sees = async (uid, pid) => (await call('GET', `/social/posts/${pid}?userId=${uid}`, null, as(uid))).status === 200;
+  const regs = (await call('GET', `/social/zones/regions?userId=${A}&cc=ES`, null, as(A))).body.regions || [];
+  const reg = (n) => { const r = regs.find(x => x.name === n); return { id: r?.id, name: n }; };
+  const CR = reg('Ciudad Real'), TO = reg('Toledo'), BCN = reg('Barcelona');
+  check('zonas: 52 provincias de España', regs.length === 52 && CR.id && TO.id && BCN.id);
+  check('zonas: países', ((await call('GET', `/social/zones/countries?userId=${A}`, null, as(A))).body.countries || []).length > 200);
+  check('zonas: municipios solo de la provincia elegida', JSON.stringify((await call('GET', `/social/zones/cities?userId=${A}&region=${CR.id}&q=castellar`, null, as(A))).body.cities) === '[{"id":"R1","name":"Castellar de Santiago"}]');
+  check('zonas: provincia inventada → 400', (await call('GET', `/social/zones/cities?userId=${A}&region=XXX&q=cas`, null, as(A))).status === 400);
+  for (const [m, p, b] of [['GET', `/social/zones/countries?userId=${A}`], ['GET', `/social/zones/regions?userId=${A}&cc=ES`], ['GET', `/social/zones/cities?userId=${A}&region=${CR.id}&q=cas`],
+    ['POST', '/social/zones/locate', { userId: A, lat: 38.5, lng: -3.3 }], ['PUT', '/social/zone', { userId: A, zone: null }]]) {
+    check(`${m} ${p.split('?')[0]} sin token → 401`, (await call(m, p, b)).status === 401);
+    check(`${m} ${p.split('?')[0]} token de otro → 403`, (await call(m, p, b, as(C))).status === 403);
+  }
+  for (const [n, z] of Object.entries({ 'país inventado': { cc: 'ZZ' }, 'provincia de otro país': { cc: 'FR', region: CR }, 'municipio sin provincia': { cc: 'ES', city: { id: 'R1', name: 'x' } },
+    'municipio con id raro': { cc: 'ES', region: CR, city: { id: '../x', name: 'x' } }, 'texto': 'ES', 'lista': ['ES'] }))
+    check(`publicar con ${n} → 400`, (await post(A, { text: 'z', zone: z })).status === 400);
+  check('punto no válido → 400', (await zoneReq(C, { lat: 'x', lng: 1 })).status === 400 && (await zoneReq(C, { lat: 95, lng: 1 })).status === 400);
+  check('en medio del mar → 404', (await zoneReq(C, { lat: 35, lng: -40 })).status === 404);
+  const CITY = { id: 'R1', name: 'Castellar de Santiago' };
+  const pw = (await post(A, { text: 'zona mundo', zone: null })).body.post, pe = (await post(A, { text: 'zona país', zone: { cc: 'ES' } })).body.post;
+  const pr = (await post(A, { text: 'zona provincia', zone: { cc: 'ES', region: CR } })).body.post;
+  const pc = (await post(A, { text: 'zona municipio', zone: { cc: 'ES', region: CR, city: CITY } })).body.post;
+  const all = [pw, pe, pr, pc].map(p => p.id);
+  const visible = async (uid) => { let s = ''; for (const x of all) s += await sees(uid, x) ? '1' : '0'; return s; };
+  check('el texto de la ubicación lo pone el servidor', pc.location === 'Castellar de Santiago, Ciudad Real, España' && pw.location === null);
+  check('el autor ve todo lo suyo sin tener zona', await visible(A) === '1111');
+  check('sin zona: solo lo de todo el mundo (aunque sea contacto)', await visible(B) === '1000' && await visible(C) === '1000');
+  const g = await zoneReq(C, { lat: 38.539, lng: -3.296 });
+  check('GPS en el municipio: país, provincia y municipio', g.body.zone?.label === CITY.name + ', Ciudad Real, España' && g.body.zone.source === 'gps', JSON.stringify(g.body));
+  check('en el municipio se ve todo', await visible(C) === '1111');
+  const stored = JSON.stringify(readData('social_profiles.json')[C]);
+  check('no se guardan coordenadas', !/38\.5|-3\.29|"lat"|"lng"/.test(stored), stored);
+  check('la zona de otro no se ve en su canal', !JSON.stringify((await call('GET', `/social/channels/${C}?userId=${A}`, null, as(A))).body).includes('Ciudad Real'));
+  check('mi zona sale en /social/me', (await call('GET', `/social/me?userId=${C}`, null, as(C))).body.zone?.region?.name === 'Ciudad Real');
+  await zoneReq(C, { zone: { cc: 'ES', region: CR } });
+  check('misma provincia sin municipio: no ve lo del municipio', await visible(C) === '1110');
+  await zoneReq(C, { zone: { cc: 'ES', region: TO } });
+  check('otra provincia: solo país', await visible(C) === '1100');
+  await zoneReq(C, { lat: 41.387, lng: 2.17 });
+  check('GPS en Barcelona → provincia de Barcelona (no la comarca)', (await call('GET', `/social/me?userId=${C}`, null, as(C))).body.zone?.region?.id === BCN.id);
+  await zoneReq(C, { zone: { cc: 'FR' } });
+  check('otro país: solo mundo', await visible(C) === '1000');
+  check('fuera de zona: no sale en el muro, buscador ni canal', !(await feed(C)).some(p => p.id === pr.id)
+    && !JSON.stringify((await call('GET', `/social/search?userId=${C}&q=${encodeURIComponent('zona provincia')}`, null, as(C))).body).includes(pr.id)
+    && !JSON.stringify((await call('GET', `/social/channels/${A}/posts?userId=${C}`, null, as(C))).body).includes(pr.id));
+  check('fuera de zona: ni me gusta, ni comentar, ni guardar', (await call('POST', `/social/posts/${pr.id}/like`, { userId: C }, as(C))).status === 404
+    && (await call('POST', `/social/posts/${pr.id}/comments`, { userId: C, text: 'x' }, as(C))).status === 404 && (await call('POST', `/social/posts/${pr.id}/save`, { userId: C }, as(C))).status === 404);
+  await zoneReq(B, { zone: { cc: 'ES', region: TO } });
+  emits.length = 0;
+  await post(A, { text: 'aviso provincia', zone: { cc: 'ES', region: CR } });
+  await sleep(300);
+  check('un contacto de fuera de la zona no recibe "social:new"', !emits.some(e => JSON.stringify(e).includes('social:new') && JSON.stringify(e).includes(B)), JSON.stringify(emits));
+  await zoneReq(B, { zone: { cc: 'ES', region: CR } });
+  await post(A, { text: 'aviso provincia 2', zone: { cc: 'ES', region: CR } });
+  await sleep(300);
+  check('el de la zona sí', emits.some(e => JSON.stringify(e).includes('social:new') && JSON.stringify(e).includes(B)));
+  // Buscador de mapas caído: al menos la provincia; el municipio se conserva si no he cambiado de provincia
+  await zoneReq(C, { zone: { cc: 'ES', region: CR, city: CITY } });
+  mapsDown = true;
+  check('sin buscador, se conserva el municipio', (await zoneReq(C, { lat: 38.6, lng: -3.4 })).body.zone?.city?.id === 'R1');
+  check('sin buscador, provincia nueva sin municipio', JSON.stringify((await zoneReq(C, { lat: 39.86, lng: -4.02 })).body.zone?.city) === 'null');
+  check('sin buscador, municipios → 503', (await call('GET', `/social/zones/cities?userId=${A}&region=${CR.id}&q=castellar`, null, as(A))).status === 503);
+  mapsDown = false;
+  // Grabaciones de directos
+  const rec = (await call('POST', '/internal/live-recordings', { liveId: 'x', hostId: A, file: 'live_x.webm', size: 5, duration: 5 }, { 'x-internal-secret': SECRET })).body.id;
+  const putRec = (uid, b) => call('PUT', `/directos/recordings/${rec}`, { userId: uid, ...b }, as(uid));
+  const seesRec = async (uid) => JSON.stringify((await call('GET', `/directos/recordings?userId=${uid}`, null, as(uid))).body).includes(rec);
+  check('grabación con zona', (await putRec(A, { visibility: 'public', zone: { cc: 'ES', region: CR } })).body.zone?.cc === 'ES');
+  check('grabación: zona no válida → 400; de otro → 404', (await putRec(A, { zone: { cc: 'ZZ' } })).status === 400 && (await putRec(C, { zone: null })).status === 404);
+  check('grabación: en la zona sí, fuera no, su dueño siempre', await seesRec(B) && !(await seesRec(C)) && await seesRec(A));
+  await putRec(A, { zone: null });
+  check('grabación para todo el mundo: la ven', await seesRec(C));
+  await zoneReq(C, { zone: null }); await zoneReq(B, { zone: null });
+  check('quitar mi zona', (await call('GET', `/social/me?userId=${C}`, null, as(C))).body.zone === null);
+  for (const p of Object.values(readData('social_posts.json')).filter(p => /^(zona|aviso) /.test(p.text))) await call('DELETE', `/social/posts/${p.id}?userId=${A}`, null, as(A));
+
   // ── Eliminar cuenta ──
   check('antes: Ana tiene publicaciones guardadas', Object.values(readData('social_posts.json')).some(p => p.userId === A));
   check('Bea elimina su cuenta', (await call('POST', '/account/delete', { userId: B, confirm: 'DELETE' }, as(B))).body.success === true);
@@ -354,6 +445,7 @@ try {
 } finally {
   srv.kill();
   rtcSrv.close();
+  taxiSrv.close();
   if (fail) console.log(log.slice(-3000));
   console.log(`\n${ok} OK · ${fail} fallos`);
   await sleep(500);

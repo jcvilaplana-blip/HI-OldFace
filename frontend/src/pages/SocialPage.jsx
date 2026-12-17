@@ -25,9 +25,11 @@ import {
   ReelsViewer, CommentsSheet, NotificationsSheet, VideoTile, PhotoTile, PostDetail, Sheet, postTitle, chip, shareText, RED, SocialLogo,
 } from '../components/SocialUI.jsx';
 import { PublishScreen } from '../components/SocialComposer.jsx';
+import { MyZoneSheet, ZoneBanner } from '../components/SocialZone.jsx';
 import { tr } from '../i18n';
 
 const EMPTY = { posts: [], authors: {}, next: 0, loading: false, loaded: false };
+const ZONE_HIDE = 'oldface-social-zone-hide';   // hasta cuándo no se enseña el aviso de la ubicación
 const SCOPES = [{ id: 'public', label: tr('Público') }, { id: 'contacts', label: tr('Privado') }];
 
 export default function SocialPage() {
@@ -130,6 +132,30 @@ export default function SocialPage() {
     else setFresh(true);
   }, [refreshFeed]);
   useEffect(() => onRtc('social:new', newPosts), [newPosts]);
+
+  // ── Mi zona (2026-12-17): para ver lo publicado solo para mi país, provincia o municipio ──
+  const [zoneBusy, setZoneBusy] = useState(false);
+  const [zoneChecked, setZoneChecked] = useState(false);   // el aviso no sale hasta saber si el GPS ya la ha dado
+  const [zonePick, setZonePick] = useState(false);
+  const [zoneHidden, setZoneHidden] = useState(() => { try { return Date.now() < Number(localStorage.getItem(ZONE_HIDE) || 0); } catch { return false; } });
+  const zoneReady = useRef(false);
+  const applyZone = useCallback((zone, before) => {
+    setMe(m => (m ? { ...m, zone } : m));
+    if (api.zoneLabel(zone) !== api.zoneLabel(before)) newPosts();   // ha cambiado lo que puedo ver
+  }, [newPosts]);
+  useEffect(() => {
+    if (!me || zoneReady.current) return;
+    zoneReady.current = true;
+    api.refreshMyZone(me.zone).then(z => { if (z !== me.zone) applyZone(z, me.zone); }).catch(() => {}).finally(() => setZoneChecked(true));
+  }, [me, applyZone]);
+  const activateZone = async () => {
+    setZoneBusy(true);
+    try { applyZone(await api.saveZoneHere(), me?.zone); } catch (e) { toast(e.message); } finally { setZoneBusy(false); }
+  };
+  const hideZoneBanner = () => {
+    setZoneHidden(true);
+    try { localStorage.setItem(ZONE_HIDE, String(Date.now() + 7 * 86_400_000)); } catch { /* sin almacenamiento */ }
+  };
   useEffect(() => {
     let hiddenAt = 0;
     const onVis = () => {
@@ -222,6 +248,10 @@ export default function SocialPage() {
         </div>
       </div>
 
+      {me && !me.zone && !zoneHidden && zoneChecked && !(view === 'home' && tab === 'directos') && (
+        <ZoneBanner S={S} busy={zoneBusy} onActivate={activateZone} onChoose={() => setZonePick(true)} onDismiss={hideZoneBanner} />
+      )}
+
       {view === 'home' && tab !== 'directos' && (
         <>
           {fresh && (
@@ -270,6 +300,7 @@ onOpenChannel={openChannel} onOpenLive={openLive}
       {composer && <PublishScreen S={S} toast={toast} unread={me?.unread || 0} onClose={() => setComposer(false)} onStory={newStory}
         onSearch={() => setSearchOpen(true)} onNotes={() => { setNotesOpen(true); setMe(m => (m ? { ...m, unread: 0 } : m)); }}
         onPosted={(post, authors) => setLists(l => ({ ...l, foryou: { ...l.foryou, posts: [post, ...l.foryou.posts], authors: { ...l.foryou.authors, ...authors } } }))} />}
+      {zonePick && <MyZoneSheet S={S} value={me?.zone} toast={toast} onClose={() => setZonePick(false)} onSaved={(z) => applyZone(z, me?.zone)} />}
       {commentsFor && <CommentsSheet S={S} post={commentsFor} toast={toast} onClose={() => setCommentsFor(null)} onOpenChannel={openChannel}
         onCount={(n) => replacePost({ id: commentsFor.id, comments: n })} />}
       {menuFor && <PostMenu S={S} post={menuFor} author={authorsAll[menuFor.userId]} toast={toast} onClose={() => setMenuFor(null)}

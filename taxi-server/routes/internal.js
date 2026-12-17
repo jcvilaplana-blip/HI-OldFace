@@ -5,6 +5,8 @@
  *
  *   GET  /nearby?lat=&lng=      → cuántos taxis libres hay cerca por tipo de viaje, distancia y llegada del más cercano
  *   GET  /places?q=&lat=&lng=   → direcciones que coinciden (buscador del mapa propio)
+ *   GET  /cities?q=&bbox=|lat=&lng= → municipios que coinciden (zonas de Social)
+ *   GET  /city-at?lat=&lng=     → { name } del municipio de un punto (zonas de Social; no se guarda)
  *   POST /estimate { pickup, dropoff } → distancia, duración y precio aproximado de cada tipo de viaje
  */
 const express = require('express');
@@ -50,6 +52,23 @@ router.get('/places', a(async (req, res) => {
     const places = await maps.search(q, { lat: Number(req.query.lat), lng: Number(req.query.lng), lang: 'es', limit: 5 });
     res.json({ places: places.slice(0, 5).map(x => ({ name: x.name, address: x.address, lat: x.lat, lng: x.lng })) });
   } catch { res.status(503).json({ error: 'El buscador de direcciones no está disponible ahora mismo', places: [] }); }
+}));
+
+router.get('/cities', a(async (req, res) => {
+  const q = String(req.query.q || '').trim().slice(0, 80);
+  if (q.length < 2) return res.json({ cities: [] });
+  const bbox = String(req.query.bbox || '');
+  if (bbox && (bbox.split(',').length !== 4 || !bbox.split(',').every(n => n && Number.isFinite(Number(n))))) throw err(400, 'Zona no válida');
+  const near = req.query.lat !== undefined && req.query.lng !== undefined ? { lat: Number(req.query.lat), lng: Number(req.query.lng) } : {};
+  try { res.json({ cities: await maps.cities(q, { ...near, bbox: bbox || undefined }) }); }
+  catch { res.status(503).json({ error: 'El buscador de direcciones no está disponible ahora mismo' }); }
+}));
+
+router.get('/city-at', a(async (req, res) => {
+  const p = pt(req.query);
+  if (!validPoint(p)) throw err(400, 'Punto no válido');
+  try { res.json({ name: await maps.cityAt(p.lat, p.lng) }); }
+  catch { res.status(503).json({ error: 'El buscador de direcciones no está disponible ahora mismo' }); }
 }));
 
 router.post('/estimate', a(async (req, res) => {

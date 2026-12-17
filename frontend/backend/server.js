@@ -25,7 +25,7 @@ if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 // Supabase: deja data/ al día ANTES de cargar y guarda cada cambio fila a fila (sin DB_HOST no hace nada) — db/index.js
 const db = require('./db')({ dataDir: DATA_DIR });
 // Copia de los archivos subidos (y los del taxi) en Supabase Storage, en segundo plano (sin STORAGE_KEY no hace nada)
-require('./db/storage')({ dataDir: DATA_DIR, dirs: { backend: UPLOADS_DIR, taxi: process.env.STORAGE_TAXI_DIR } });
+require('./db/storage')({ dataDir: DATA_DIR, dirs: { backend: UPLOADS_DIR, taxi: process.env.STORAGE_TAXI_DIR, ...(process.env.STORAGE_DELIVERY_DIR ? { 'delivery-public': path.join(process.env.STORAGE_DELIVERY_DIR, 'public'), 'delivery-private': path.join(process.env.STORAGE_DELIVERY_DIR, 'private') } : {}) } });
 
 function loadJSON(file, defaultValue = {}) {
   const filePath = path.join(DATA_DIR, file);
@@ -99,6 +99,8 @@ const saveMessages = () => saveJSON('messages.json', Object.fromEntries(messageS
 const saveDirectos = () => saveJSON('directos.json', Object.fromEntries(directoStore));
 const saveFcm      = () => saveJSON('fcm_tokens.json', Object.fromEntries(fcmStore));
 
+// La app Riders OldFace usa la misma cuenta, pero sus avisos van aparte: si no, a los riders les llegarían ahí también los chats
+const riderKey = (userId) => `riders:${userId}`;
 /** Tokens de aviso de todos los dispositivos de un usuario */
 const fcmTokensOf = (userId) => (fcmStore.get(String(userId || '')) || []).map(e => e.token).filter(Boolean);
 
@@ -124,9 +126,11 @@ function removeFcmToken(token) {
 }
 
 function removeDeviceTokens(userId, deviceId) {
-  const list = fcmStore.get(userId);
-  if (!list || !deviceId) return;
-  fcmStore.set(userId, list.filter(e => e.deviceId !== deviceId));
+  if (!deviceId) return;
+  for (const key of [userId, riderKey(userId)]) {
+    const list = fcmStore.get(key);
+    if (list) fcmStore.set(key, list.filter(e => e.deviceId !== deviceId));
+  }
   saveFcm();
 }
 
@@ -244,7 +248,7 @@ const otpStore = new Map();
 setInterval(() => {
   const now = Date.now();
   for (const [phone, data] of otpStore.entries()) {
-    if (data.expiry < now) otpStore.delete(phone);
+    if (data.expiry < now && now - data.firstSent > 3_600_000) otpStore.delete(phone);   // el límite de envíos dura una hora
   }
 }, 60_000);
 
@@ -415,28 +419,42 @@ async function sendOtpEmail(toEmail, code) {
   });
 }
 
-/** POST /send-otp */
+const validEmail = (v) => { const e = String(v || '').trim().toLowerCase(); return e.length <= 120 && /^[^\s@<>",;:]+@[^\s@<>",;:]+\.[^\s@<>",;:]+$/.test(e) ? e : null; };
+const maskEmail = (e) => e.toLowerCase().replace(/^(.)[^@]*@(.).*(\.[^.]+)$/, '$1•••@$2•••$3');
+const newOtp = () => String(crypto.randomInt(100000, 1000000));
+/** Teléfono escrito al entrar → { phone, user }. La cuenta se busca por sus cifras: escrito de otra forma sigue siendo la misma */
+function accountOf(raw) {
+  const typed = String(raw).trim(), phone = normalizePhone((typed.startsWith('+') ? '+' : '') + typed.replace(/\D/g, ''));
+  const user = findUserById(`user_${phone.replace(/\D/g, '')}`);
+  return { phone: user?.phone || phone, user: user || null };
+}
+
+/** POST /send-otp — si la cuenta ya existe, el código solo se manda a SU email (si no, bastaría saber su teléfono para entrar) */
 router.post('/send-otp', async (req, res) => {
   const { phone, email } = req.body || {};
   if (!phone || typeof phone !== 'string' || phone.trim().length < 8)
     return res.status(400).json({ error: 'Número de teléfono inválido' });
 
-  const normalizedPhone = normalizePhone(phone);
+  const { phone: normalizedPhone, user: account } = accountOf(phone);
 
   const existing = otpStore.get(normalizedPhone);
   if (existing && existing.sendCount >= 5 && Date.now() - existing.firstSent < 3_600_000)
     return res.status(429).json({ error: 'Demasiados intentos. Espera una hora.' });
 
-  const code = String(Math.floor(100000 + Math.random() * 900000));
+  const code = newOtp();
   const expiry = Date.now() + 10 * 60_000;
 
   // Enviar por email si está configurado y el usuario lo proporcionó
   const smtpUser = process.env.SMTP_USER;
   const smtpPass = process.env.SMTP_PASS;
-  const toEmail  = email && email.includes('@') ? email.trim().toLowerCase() : null;
+  const toEmail  = validEmail(email);
 
   if (!toEmail)
     return res.status(400).json({ error: 'Introduce un email válido para recibir el código' });
+  if (account && !account.email)
+    return res.status(403).json({ code: 'no-email', error: 'Esta cuenta no tiene email guardado. Añádelo en Ajustes desde un móvil donde ya esté abierta, o escribe a contacto@oldface.app.' });
+  if (account && account.email.toLowerCase() !== toEmail)
+    return res.status(403).json({ code: 'other-email', hint: maskEmail(account.email), error: `Ese no es el email de esta cuenta. Usa el que guardaste: ${maskEmail(account.email)}. Si ya no lo tienes, escribe a contacto@oldface.app.` });
 
   if (!smtpUser || !smtpPass) {
     console.error('❌ SMTP no configurado (SMTP_USER/SMTP_PASS)');
@@ -445,7 +463,7 @@ router.post('/send-otp', async (req, res) => {
 
   try {
     await sendOtpEmail(toEmail, code);
-    console.log(`✅ OTP enviado por email a ${toEmail}`);
+    console.log('✅ OTP enviado por email');
     otpStore.set(normalizedPhone, {
       code, expiry, attempts: 0, email: toEmail,   // al verificarlo se guarda en la cuenta (permisos de directos)
       sendCount: (existing?.sendCount || 0) + 1,
@@ -463,14 +481,14 @@ router.post('/verify-otp', async (req, res) => {
   const { phone, code, name, deviceId, deviceName, platform } = req.body || {};
   if (!phone || !code) return res.status(400).json({ error: 'Teléfono y código son requeridos' });
 
-  const normalizedPhone = normalizePhone(phone);
+  const { phone: normalizedPhone, user: existingUser } = accountOf(phone);
   const entry = otpStore.get(normalizedPhone);
 
   if (!entry) return res.status(400).json({ error: 'No hay código activo. Solicita uno nuevo.' });
-  if (Date.now() > entry.expiry) { otpStore.delete(normalizedPhone); return res.status(400).json({ error: 'Código expirado.' }); }
+  if (Date.now() > entry.expiry) { return res.status(400).json({ error: 'Código expirado.' }); }
 
   // Validación local del código
-  if (entry.attempts >= 3) { otpStore.delete(normalizedPhone); return res.status(400).json({ error: 'Demasiados intentos incorrectos.' }); }
+  if (entry.attempts >= 3) return res.status(400).json({ error: 'Demasiados intentos incorrectos.' });   // sin borrarlo: el límite de envíos sigue contando
   if (entry.code !== String(code).trim()) {
     entry.attempts++;
     otpStore.set(normalizedPhone, entry);
@@ -479,9 +497,10 @@ router.post('/verify-otp', async (req, res) => {
   }
 
   otpStore.delete(normalizedPhone);
+  if (existingUser && existingUser.email?.toLowerCase() !== entry.email)   // el email cambió después de pedir el código
+    return res.status(403).json({ error: 'El email de esta cuenta ha cambiado. Solicita un código nuevo.' });
 
   const userId = `user_${normalizedPhone.replace(/\D/g, '')}`;
-  const existingUser = userStore.get(normalizedPhone);
   const userData = {
     userId,
     name:         name?.trim() || existingUser?.name || 'Usuario',
@@ -499,8 +518,63 @@ router.post('/verify-otp', async (req, res) => {
   // Este dispositivo aparece en "Dispositivos vinculados" (y deja de estar revocado si lo estaba)
   if (deviceId) touchDevice(userId, { deviceId: String(deviceId).slice(0, 64), name: deviceName, platform, via: 'login' });
 
-  console.log(`✅ Usuario verificado: ${userData.name} (${normalizedPhone})`);
+  console.log('✅ Usuario verificado');
   return res.json({ success: true, verified: true, userId, user: userData, rtcToken: signRtcToken(userId) });
+});
+
+// ── Email de la cuenta: es la llave para entrar. Cambiarlo pide sesión y un código enviado al email nuevo ──
+const emailChangeStore = new Map();   // userId → { email, code, expiry, attempts, sent: [ms] }
+setInterval(() => { for (const [k, v] of emailChangeStore) if (Date.now() - v.sent[v.sent.length - 1] > 3_600_000) emailChangeStore.delete(k); }, 600_000);
+
+/** Guarda el email de una cuenta y avisa al anterior */
+function setAccountEmail(user, email) {
+  const old = user.email;
+  user.email = email;
+  saveUsers();
+  otpStore.delete(user.phone);
+  if (!old || old.toLowerCase() === email || !process.env.SMTP_USER || !process.env.SMTP_PASS) return;
+  const text = `El email de tu cuenta de OldFace ha cambiado a ${maskEmail(email)}. Desde ahora los códigos para entrar llegarán allí. Si no has sido tú, escribe enseguida a contacto@oldface.app.`;
+  createMailTransporter().sendMail({ from: `OldFace <${process.env.SMTP_FROM || process.env.SMTP_USER}>`, to: old, subject: 'Ha cambiado el email de tu cuenta de OldFace', text })
+    .catch(e => console.error('❌ Aviso de cambio de email:', e.message));
+}
+
+// Siempre con token válido, también con AUTH_MODE=registro
+const emailSession = (req, res) => sessionUserId(req) || (res.status(401).json({ error: 'Sesión no válida. Vuelve a entrar en OldFace.' }), null);
+
+/** GET /account/email — el email de mi cuenta */
+router.get('/account/email', (req, res) => {
+  const userId = emailSession(req, res);
+  if (userId) res.json({ email: findUserById(userId)?.email || null });
+});
+
+/** POST /account/email { email } — manda un código al email nuevo */
+router.post('/account/email', async (req, res) => {
+  const userId = emailSession(req, res);
+  if (!userId) return;
+  const user = findUserById(userId), email = validEmail(req.body?.email);
+  if (!user) return res.status(404).json({ error: 'Usuario no encontrado' });
+  if (!email) return res.status(400).json({ error: 'Introduce un email válido para recibir el código' });
+  if (user.email?.toLowerCase() === email) return res.status(409).json({ error: 'Ese ya es el email de tu cuenta' });
+  const sent = (emailChangeStore.get(userId)?.sent || []).filter(t => Date.now() - t < 3_600_000);
+  if (sent.length >= 5) return res.status(429).json({ error: 'Demasiados intentos. Espera una hora.' });
+  if (!process.env.SMTP_USER || !process.env.SMTP_PASS) return res.status(503).json({ error: 'Servicio de correo no disponible. Inténtalo más tarde.' });
+  const code = newOtp();
+  emailChangeStore.set(userId, { email, code, expiry: Date.now() + 10 * 60_000, attempts: 0, sent: [...sent, Date.now()] });
+  try { await sendOtpEmail(email, code); res.json({ success: true }); }
+  catch (e) { console.error('❌ Email send error:', e.message); res.status(500).json({ error: 'No se pudo enviar el email. Revisa la dirección o inténtalo más tarde.' }); }
+});
+
+/** PUT /account/email { code } — confirma el código y cambia el email */
+router.put('/account/email', (req, res) => {
+  const userId = emailSession(req, res);
+  if (!userId) return;
+  const user = findUserById(userId), e = emailChangeStore.get(userId);
+  if (!user || !e?.code || Date.now() > e.expiry) return res.status(400).json({ error: 'No hay código activo. Solicita uno nuevo.' });
+  if (e.attempts >= 3) return res.status(400).json({ error: 'Demasiados intentos incorrectos. Solicita un código nuevo.' });
+  if (e.code !== String(req.body?.code || '').trim()) { e.attempts++; return res.status(400).json({ error: 'Código incorrecto' }); }
+  e.code = null;
+  setAccountEmail(user, e.email);
+  res.json({ success: true, email: user.email });
 });
 
 /** Avisa a usuarios conectados al servidor RTC (no bloquea; si falla, la app recurre al polling) */
@@ -607,11 +681,11 @@ router.get('/find-user-by-id', (req, res) => {
 
 /** POST /register-fcm-token — Guarda el token FCM del dispositivo para un usuario */
 router.post('/register-fcm-token', (req, res) => {
-  const { token, deviceId } = req.body || {};
+  const { token, deviceId, app: from } = req.body || {};
   const userId = authUser(req, res, req.body?.userId);   // si no, cualquiera recibiría los avisos de otra cuenta
   if (!userId) return;
   if (!token) return res.status(400).json({ error: 'userId y token son requeridos' });
-  addFcmToken(String(userId), String(token), deviceId ? String(deviceId).slice(0, 64) : null);
+  addFcmToken(from === 'riders' ? riderKey(userId) : String(userId), String(token), deviceId ? String(deviceId).slice(0, 64) : null);
   return res.json({ success: true });
 });
 
@@ -2023,6 +2097,7 @@ function deleteAccount(userId) {
   for (const d of deviceStore.get(userId) || []) revokedStore.set(d.deviceId, { userId, at: Date.now() });
   deviceStore.delete(userId);
   fcmStore.delete(userId);
+  fcmStore.delete(riderKey(userId));
   prefsStore.delete(userId);
   privacyStore.delete(userId);
   contactsStore.delete(userId);
@@ -2040,8 +2115,37 @@ function deleteAccount(userId) {
   forgetBlocks(userId);   // a quién bloqueó y en qué listas de bloqueados estaba
   ai.forgetUser(userId);   // contador de uso y acciones pendientes de Willy
   social.forgetUser(userId);   // canal, publicaciones, comentarios, seguidores y avisos de Social
+  forgetInDelivery(userId);   // sus negocios de Comida a domicilio, con carta, fotos y documentos
   rtcEmit(userId, 'device:revoked', { deviceId: '*' });   // cierra la sesión en sus otros dispositivos abiertos
 }
+
+/** Cuenta eliminada → delivery-server borra sus negocios (si no responde, se reintenta durante unas horas) */
+function forgetInDelivery(userId, attempt = 0) {
+  const base = String(process.env.DELIVERY_INTERNAL_URL || '').replace(/\/+$/, '');
+  if (!base || !process.env.RTC_SECRET) return;
+  fetch(`${base}/delivery/api/internal/forget-user`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-internal-secret': process.env.RTC_SECRET },
+    body: JSON.stringify({ userId }), signal: AbortSignal.timeout(8000),
+  }).then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); }).catch(e => {
+    console.error(`[delivery] no se pudieron borrar los negocios de ${userId}: ${e.message}`);
+    if (attempt < 6) setTimeout(() => forgetInDelivery(userId, attempt + 1), 60_000 * 2 ** attempt).unref();
+  });
+}
+
+/** POST /admin/delivery-token — sesión del panel de Comida a domicilio, para abrirlo dentro de /admin sin otra contraseña */
+router.post('/admin/delivery-token', adminAuth, async (_req, res) => {
+  const base = String(process.env.DELIVERY_INTERNAL_URL || '').replace(/\/+$/, '');
+  if (!base || !process.env.RTC_SECRET) return res.status(503).json({ error: 'El servidor de Comida a domicilio no está configurado' });
+  try {
+    const r = await fetch(`${base}/delivery/api/internal/panel-token`, { method: 'POST', headers: { 'x-internal-secret': process.env.RTC_SECRET }, signal: AbortSignal.timeout(8000) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    // DELIVERY_PUBLIC_URL solo en desarrollo: en producción está en el mismo dominio
+    res.json({ token: (await r.json()).token, url: `${String(process.env.DELIVERY_PUBLIC_URL || '').replace(/\/+$/, '')}/delivery/admin/` });
+  } catch (e) {
+    console.error('[delivery] panel:', e.message);
+    res.status(502).json({ error: 'El servidor de Comida a domicilio no responde' });
+  }
+});
 
 /** POST /account/delete — { userId, confirm: 'DELETE' } (Authorization: Bearer <rtcToken>) */
 router.post('/account/delete', (req, res) => {
@@ -2723,7 +2827,9 @@ router.delete('/directos/:id', (req, res) => {
 
 // ── Grabaciones (canal de cada usuario) ─────────────────────────────
 const canSeeRecording = (r, viewerId) => r.ownerId === viewerId
-  || (r.published && !r.hiddenByAdmin && canSeeShared(r.ownerId, r.visibility, r.contacts, viewerId));
+  || (r.published && !r.hiddenByAdmin && canSeeShared(r.ownerId, r.visibility, r.contacts, viewerId)
+    // Dirigida a una zona (Publicar → Ubicación): fuera de ella solo la sigue viendo quien ya la había pagado
+    && (social.inZone(r.zone, viewerId) || livePay.hasPass(r.directoId, viewerId)));
 /** Precio de una grabación: el de su directo (si ya se borró, el que tenía al grabarse) */
 const recordingPrice = (r) => livePrice(directoStore.get(r.directoId) || r);
 const canWatchRecording = (r, viewerId) => canSeeRecording(r, viewerId)
@@ -2738,7 +2844,7 @@ function recordingFor(r, viewerId) {
                 likes: likedBy.length, liked: likedBy.includes(viewerId), comments: recComments.length,
                 ownerFollowed: social.isFollowing(viewerId, r.ownerId) };
   delete out.file;
-  if (r.ownerId !== viewerId) out.contacts = [];
+  if (r.ownerId !== viewerId) { out.contacts = []; delete out.zone; }
   return out;
 }
 
@@ -2878,13 +2984,16 @@ router.delete('/directos/recordings/:id/comments/:commentId', (req, res) => {
   res.json({ success: true, comments: r.recComments.length });
 });
 
-/** PUT /directos/recordings/:id — { userId, title, description, published, visibility, contacts } solo el dueño (Bearer) */
+/** PUT /directos/recordings/:id — { userId, title, description, published, visibility, contacts, zone } solo el dueño (Bearer) */
 router.put('/directos/recordings/:id', (req, res) => {
   const userId = requireSession(req, res);
   if (!userId) return;
   const r = liveRecStore.get(req.params.id);
   if (!r || r.ownerId !== userId) return res.status(404).json({ error: 'Grabación no encontrada' });
-  const { title, description, published, visibility, contacts } = req.body;
+  const { title, description, published, visibility, contacts, zone } = req.body;
+  const cleanedZone = zone === undefined ? undefined : social.cleanZone(zone);
+  if (cleanedZone?.error) return res.status(400).json({ error: cleanedZone.error });
+  if (cleanedZone !== undefined) r.zone = cleanedZone;
   if (title !== undefined && cleanText(title, 120)) r.title = cleanText(title, 120);
   if (description !== undefined) r.description = cleanText(description, 1000);
   if (published !== undefined) r.published = !!published;
@@ -3021,6 +3130,15 @@ router.post('/admin/users/:userId/plan', adminAuth, (req, res) => {
   res.json({ success: true });
 });
 
+/** PUT /admin/users/:userId/email { email } — soporte: quien ha perdido su email o nunca lo guardó */
+router.put('/admin/users/:userId/email', adminAuth, (req, res) => {
+  const user = userStore.get(req.params.userId), email = validEmail(req.body?.email);
+  if (!user) return res.status(404).json({ error: 'Usuario no encontrado' });
+  if (!email) return res.status(400).json({ error: 'Email no válido' });
+  setAccountEmail(user, email);
+  res.json({ success: true, email });
+});
+
 router.delete('/admin/users/:userId', adminAuth, (req, res) => {
   const { userId } = req.params;
   userStore.delete(userId); subStore.delete(userId);
@@ -3047,8 +3165,8 @@ router.get('/admin/calls', adminAuth, (_req, res) => {
 });
 
 // ── Apps del menú emergente que se pueden ocultar (Social, Karaoke y Poll: ocultas hasta que el administrador las muestre) ──
-const APP_FEATURES = ['social', 'karaoke', 'poll'];
-const appFeatures = { social: false, karaoke: false, poll: false, ...loadJSON('app_features.json', {}) };
+const APP_FEATURES = ['social', 'karaoke', 'poll', 'delivery'];
+const appFeatures = { social: false, karaoke: false, poll: false, delivery: false, ...loadJSON('app_features.json', {}) };
 const saveAppFeatures = () => saveJSON('app_features.json', appFeatures);
 
 /** GET /app/features — { social, karaoke, poll }: qué apps salen en el menú (público: no tiene datos de nadie) */
@@ -3798,8 +3916,8 @@ router.post('/internal/push', async (req, res) => {
   const secret = process.env.RTC_SECRET || '';
   if (!secret || hdr.length !== secret.length || !crypto.timingSafeEqual(Buffer.from(hdr), Buffer.from(secret)))
     return res.status(401).json({ error: 'unauthorized' });
-  const { userId, title, body, data, dataOnly } = req.body || {};
-  const uid = String(userId || '');
+  const { userId, title, body, data, dataOnly, urgent, app: to } = req.body || {};
+  const uid = to === 'riders' ? riderKey(userId) : String(userId || '');
   if (!fcmTokensOf(uid).length) return res.json({ success: false, reason: 'sin token FCM' });
   // Solo datos (ofertas de viaje del taxi): la app nativa muestra la pantalla "Nuevo servicio" aunque esté cerrada
   if (dataOnly) {
@@ -3807,7 +3925,7 @@ router.post('/internal/push', async (req, res) => {
     return res.json({ success: true });
   }
   await pushToUser(uid, String(title || 'OldFace').slice(0, 120), String(body || '').slice(0, 300),
-                   data && typeof data === 'object' ? data : {});
+                   data && typeof data === 'object' ? data : {}, { urgent: urgent === true });
   res.json({ success: true });
 });
 

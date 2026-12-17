@@ -54,9 +54,16 @@ install-vps.sh
 # Datos de usuarios (privados)
 frontend/backend/data/
 taxi-server/data/
+delivery-server/data/
 # Panel del taxi compilado (se genera en el despliegue desde taxi-admin/)
 taxi-server/public/admin/
 
 # Skills y herramientas internas de Claude
 frontend/.claude/
 frontend/ui-ux-pro-max-skill/
+
+# App de los riders
+riders-app/node_modules/
+riders-app/dist/
+riders-app/android/
+riders-app/assets/

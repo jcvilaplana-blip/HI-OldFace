@@ -20,6 +20,8 @@ los datos del propio usuario y propone acciones que el usuario confirma.
 | `rtc-server/` | Tiempo real: señalización, SFU, grabación de directos | Socket.IO, mediasoup, ffmpeg-static (+ coturn en el VPS) | En memoria |
 | `taxi-server/` | API del taxi | Express, Socket.IO, `node:sqlite` | `data/taxi.db` |
 | `taxi-admin/` | Panel del taxi | React + Vite | — |
+| `delivery-server/` | Comida a domicilio: API y panel `/delivery/admin/` (127.0.0.1:4200, lee el `.env` de la API) | Express, `node:sqlite`; documentos privados en `data/uploads/private` | `data/delivery.db` (importes en céntimos) |
+| `riders-app/` | App Android "Riders OldFace" (`com.oldface.riders`): misma cuenta OldFace; reutiliza `frontend/src` con el alias `@oldface` | React, Vite, Capacitor 7; `npm run android` rehace `android/` (no está en git) | — |
 | `llm-server/` | Cerebro libre de Willy (`oldface-llm`, solo 127.0.0.1:8089; la API lo usa con `AI_PROVIDER=local`) | llama.cpp b11327 + Qwen3 8B (6 núcleos, prioridad baja) | Sin datos; binario y modelo solo en el VPS |
 | `voice-server/` | Voz de Willy (`oldface-voice`, solo 127.0.0.1:5010; la API lo usa en `POST /ai/speak`) | Python 3.12, Piper (`es_ES-davefx-medium`) | Sin datos; modelo y venv solo en el VPS |
 | `vision-server/` | Qué se ve en fotos y vídeos (`oldface-vision`, 127.0.0.1:8091; `VISION_URL`) | llama.cpp de `llm-server/` + Qwen3-VL 2B (4 núcleos, Nice 15) | Sin datos; modelo solo en el VPS |
@@ -49,6 +51,33 @@ los datos del propio usuario y propone acciones que el usuario confirma.
   Cada publicación, directo o grabación es "Público" (cualquier usuario con sesión) o
   "Solo mis contactos"; un bloqueo de Social esconde también lo público del otro. Publicar: cualquiera; emitir directos:
   solo cuentas autorizadas. Datos `data/social_*.json` (tablas `social_*` en Supabase). Pruebas `test/social.test.mjs`.
+- Ubicación en Social (2026-12-17): Publicar → Ubicación dirige la publicación (o grabación) a todo el mundo, un país, una
+  provincia/estado o un municipio; fuera de la zona solo la ve su autor (ni contactos ni seguidores; sin zona conocida
+  tampoco). `social/zones.js` + `social/regions.json.gz` (provincias de Natural Earth, se rehace con `build-regions.mjs`;
+  NO usar la provincia de Photon: a veces da la comarca). Municipios: `/cities` y `/city-at` de la API interna del taxi.
+  La zona de cada usuario (`zone` en `social_profiles.json`) sale del GPS al entrar en Social o se elige a mano: nunca se
+  guardan coordenadas ni se enseña a otros. App: `components/SocialZone.jsx`, `refreshMyZone` en `utils/social.js`.
+- Comida a domicilio (decidido 2026-12-17, por fases; hechas la 1, restaurantes —alta, carta, horario, documentos y
+  verificación—, la 2, clientes —`shop.js`: cerca de mí, direcciones, carrito y pedidos en efectivo—, y la 3, gestión de pedidos
+  —`orders.js`: aceptar, listo, reparto propio, rechazo y caducidad; `realtime.js`: Socket.IO en `/delivery/socket.io`; hasta 5
+  fotos por plato; `routes/admin-ops.js` y el panel dentro de `/admin` con `POST /admin/delivery-token`—, y la 4, riders —`riders.js`, `routes/rider.js`: ficha y documentos, conectarse, ofertas al más cercano de una
+  en una, código de entrega de 4 cifras, ganancias y repartidores propios con código de equipo; sus avisos push van aparte, clave
+  `riders:<userId>`—): `delivery-server/` + app `pages/delivery/` (`/comida`, `utils/deliveryApi.js`); el botón del menú se muestra
+  desde `/admin` (función `delivery`, oculta por defecto). `DELIVERY_INTERNAL_URL` borra los negocios al eliminar la cuenta.
+  Moneda por país (tabla `countries`; Venezuela: precios en USD y el cliente los ve en VES con la tasa del panel).
+  Cambiar titular, número fiscal o dirección de un negocio aprobado lo devuelve a revisión. El precio del pedido lo calcula siempre el servidor
+  (`quote`) y la ubicación del cliente va en el cuerpo de la petición, nunca en la URL. Aspecto: el común de OldFace (azul de marca, claro y oscuro)
+  con las variables `--dl-*` de `index.css`; nada de colores propios. Dinero (fase 5):
+  `stripe.js` + `pay.js` (tarjeta RETENIDA al pedir y cobrada al aceptar; el pedido no existe hasta entonces, `checkouts`; mismas claves `STRIPE_*`
+  que los directos, sin webhook), Pago Móvil (Venezuela) directo al restaurante con referencia, `wallet.js` (libro `ledger`: + OldFace les debe,
+  − deben ellos; se apunta en la misma transacción que la entrega; retiradas e ingresos los confirma a mano el administrador; datos del banco
+  cifrados; tope de efectivo por rider; cuota de los planes desde el saldo), propina 100 % para quien reparte, panel `public/admin/money.js`.
+  Un saldo nunca se edita: se añade un movimiento. App: `Wallet.jsx` (también en riders-app) y `MoneyTab.jsx`. Crecer (fase 6):
+  `promos.js` (la paga quien la crea; un código manda sobre las automáticas y nunca se suman; la comisión se calcula sin el descuento del restaurante),
+  `reviews.js` (una por pedido entregado, 30 días; las estrellas del rider no son públicas), `support.js` (Ayuda: cliente, restaurante y rider con el panel),
+  `stats.js`, `routes/admin-more.js` y panel `public/admin/more.js`. App: `Growth.jsx`, `Reviews.jsx`, `Support.jsx` (también en riders-app).
+  Copia en Supabase: `supabase.js` (esquema `delivery`, `DELIVERY_SUPABASE_*`, se prepara con `supabase-setup.sql`); archivos al bucket con
+  `STORAGE_DELIVERY_DIR`. Instalación en el VPS: `setup-vps.sh` (aún sin ejecutar). Pruebas `npm test`.
 - Directos (decidido 2026-10-21, ampliado 2026-11-10 con "Público"): para el emisor y sus contactos o públicos; con precio, el contacto necesita un pase (tarjeta
   con Stripe en la app o código de un uso del emisor) que vale para el directo y su grabación. `frontend/backend/payments/`
   (`stripe.js` con claves `STRIPE_*` en el `.env`, `live.js`: pases, cobros, códigos, saldo del emisor −20 %
@@ -56,6 +85,8 @@ los datos del propio usuario y propone acciones que el usuario confirma.
   con enlace firmado (`signedFileUrl`, 6 h); `rtc-server` comprueba `canWatch` en `live:join`/`rtc:join`. Portadas JPG con
   ffmpeg (`FFMPEG_PATH`). App: cuadrícula 9:16 + reproductor vertical (`components/LiveRecordings.jsx`, `LivePay.jsx`).
 - `frontend/android/` y `frontend/ios/` **no están en git**: los cambios nativos solo viajan en el APK.
+- Email de la cuenta: el código de inicio de sesión va SIEMPRE al email guardado, nunca al que mande el cliente; se cambia en Ajustes
+  (`AccountEmailSheet.jsx`, `/account/email`) o en `/admin` → Usuarios. Pruebas `test/login.test.mjs`.
 - Sesión: código OTP por email → token `<userId>.<exp>.<hmac>` firmado con `RTC_SECRET` (30 días).
   Comprobación: `verifyRtcToken` / `requireSession` / `bearer` en `frontend/backend/server.js`.
 - Avisos: `pushToUser`, `dataToUser` (FCM) y `rtcEmit` / `notifyChatUpdate` (socket).
@@ -93,6 +124,8 @@ cd frontend/backend && npm install && npm start      # o: npm run dev (nodemon)
 # Tiempo real / taxi / panel del taxi
 cd rtc-server && npm install && npm start
 cd taxi-server && npm install && npm start && npm test
+cd delivery-server && npm install && npm start && npm test
+cd riders-app && npm install && npm run android      # web + proyecto android/ (se compila en Android Studio)
 cd taxi-admin && npm install && npm run build
 ```
 

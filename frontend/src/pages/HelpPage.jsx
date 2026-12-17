@@ -13,7 +13,7 @@ const CONTACT_EMAIL = 'info@oldface.app';
 const TOPICS = {
   es: [
     { icon: '👋', title: 'Primeros pasos', items: [
-      ['¿Cómo entro en OldFace?', 'Escribe tu número de teléfono y tu email. Te enviaremos un código de 6 cifras al email; escríbelo en la app y ya está. El código caduca a los 10 minutos.'],
+      ['¿Cómo entro en OldFace?', 'Escribe tu número de teléfono y tu email. Te enviaremos un código de 6 cifras al email; escríbelo en la app y ya está. El código caduca a los 10 minutos. Si ya tienes cuenta, usa el mismo email de siempre: puedes verlo y cambiarlo en Ajustes.'],
       ['¿Puedo usar OldFace en el ordenador?', 'Sí. En el ordenador abre oldface.app y pulsa «Vincular con mi móvil (QR)». En el móvil ve a Ajustes → Dispositivos vinculados y escanea el código (o escríbelo).'],
       ['¿Cómo cambio mi nombre o mi foto?', 'En Ajustes, toca la cámara sobre tu foto para cambiarla, o el lápiz junto a tu nombre.'],
     ] },
@@ -52,7 +52,7 @@ const TOPICS = {
   ],
   en: [
     { icon: '👋', title: 'Getting started', items: [
-      ['How do I sign in?', 'Enter your phone number and your email. We will email you a 6-digit code; type it in the app and you are in. The code expires after 10 minutes.'],
+      ['How do I sign in?', 'Enter your phone number and your email. We will email you a 6-digit code; type it in the app and you are in. The code expires after 10 minutes. If you already have an account, use the same email as always: you can see and change it in Settings.'],
       ['Can I use OldFace on my computer?', 'Yes. On the computer open oldface.app and tap “Link with my phone (QR)”. On your phone go to Settings → Linked devices and scan the code (or type it).'],
       ['How do I change my name or photo?', 'In Settings, tap the camera on your photo to change it, or the pencil next to your name.'],
     ] },

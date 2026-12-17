@@ -13,7 +13,8 @@ import { biometricAvailable, verifyBiometric } from '../components/AppLock.jsx';
 import LinkedDevicesSheet from '../components/LinkedDevicesSheet.jsx';
 import { openAvatar } from '../components/AvatarViewer.jsx';
 import { useCandidates, PeoplePicker, Sheet, PrimaryBtn } from '../components/GroupSheets.jsx';
-import { getPrivacy, savePrivacy, privacyModeLabel } from '../utils/account';
+import { getPrivacy, savePrivacy, privacyModeLabel, getAccountEmail } from '../utils/account';
+import AccountEmailSheet from '../components/AccountEmailSheet.jsx';
 import { tr, getLanguageChoice, setLanguageChoice } from '../i18n';
 
 const BRAND   = '#3D5A80';
@@ -56,6 +57,9 @@ export default function SettingsPage() {
   const [avatarSrc, setAvatarSrc] = useState(user?.avatar || null);
   const [saving, setSaving] = useState(false);
   const [showDevices, setShowDevices] = useState(false);
+  const [email, setEmail] = useState(undefined);   // undefined: aún no se sabe · null: la cuenta no tiene
+  const [showEmail, setShowEmail] = useState(false);
+  useEffect(() => { getAccountEmail().then(setEmail).catch(() => { /* sin conexión: no se enseña */ }); }, []);
   const fileRef = useRef(null);
 
   // ── Avatar upload — comprime a 150×150 JPEG y guarda en backend + localStorage ──
@@ -252,6 +256,17 @@ export default function SettingsPage() {
             <p className="text-xs font-bold mb-1.5" style={{ color: BRAND }}>{tr('TELÉFONO')}</p>
             <p className="font-semibold text-base" style={{ color: textClr }}>{user?.phone || '—'}</p>
           </div>
+
+          {/* Email al que llegan los códigos para entrar */}
+          {email !== undefined && (
+            <button onClick={() => setShowEmail(true)} className="w-full flex items-center px-5 py-4 text-left" style={{ borderTop: `1px solid ${borderClr}` }}>
+              <span className="flex-1 min-w-0">
+                <span className="block text-xs font-bold mb-1.5" style={{ color: BRAND }}>{tr('EMAIL PARA ENTRAR')}</span>
+                <span className="block font-semibold text-base truncate" style={{ color: email ? textClr : '#ef4444' }}>{email || tr('Sin email: añádelo para no perder tu cuenta')}</span>
+              </span>
+              <span className="text-sm font-bold flex-shrink-0 pl-3" style={{ color: isDark ? '#98C1D9' : BRAND }}>{email ? tr('Cambiar') : tr('Añadir')}</span>
+            </button>
+          )}
         </div>
 
         {/* ── Dispositivos vinculados (ordenador / tablet con la misma cuenta) ── */}
@@ -271,6 +286,7 @@ export default function SettingsPage() {
             </svg>
           </button>
         </div>
+        {showEmail && <AccountEmailSheet email={email} onClose={() => setShowEmail(false)} onChanged={e => { setEmail(e); setShowEmail(false); }} />}
         {showDevices && <LinkedDevicesSheet onClose={() => setShowDevices(false)} />}
 
         {/* ── Recordatorios (aviso a la hora elegida; también los propone Willy) ── */}

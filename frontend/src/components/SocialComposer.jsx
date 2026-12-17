@@ -2,6 +2,7 @@
  * Publicar (Social) — pantalla completa con la barra de abajo a la vista ("Publicar" en rojo).
  *   · ¿Qué quieres compartir? (emoji, # y ubicación) · Texto · Foto · Vídeo · Reel · Grabación · Historia
  *   · Miniaturas con ✕ y "Añadir más" · Ubicación · Categoría · Audiencia · Permitir comentarios · Compartir en mi canal
+ *   · Ubicación = dónde se verá: todo el mundo, un país, una provincia o un municipio (ZonePicker; lo aplica el servidor)
  *   · Guardar borrador (solo en este móvil: texto y opciones, no las fotos) · Publicar
  * Reel = un vídeo (sale en Reels y en "Reels" de Mi canal). Grabación = publicar en mi canal una grabación de un directo mío.
  * Historia = el creador de estados de siempre (onStory). Lo comprueba todo el servidor (rutas /social/posts y /directos/recordings).
@@ -13,6 +14,7 @@ import { useBackClose } from '../utils/backHandler';
 import * as api from '../utils/social';
 import { listRecordings, saveRecording, formatDuration } from '../utils/directos';
 import { Icon, ChannelAvatar, Sheet, SocialLogo } from './SocialUI.jsx';
+import { ZonePicker } from './SocialZone.jsx';
 import MediaEditor from './MediaEditor.jsx';
 import { editVideo } from '../utils/mediaEdit';
 import { tr } from '../i18n';
@@ -42,7 +44,8 @@ export function PublishScreen({ S, onClose, onPosted, onStory, onSearch, onNotes
   const [files, setFiles] = useState([]);           // [{ file, url, type, duration }]
   const [reel, setReel] = useState(false);
   const [rec, setRec] = useState(null);              // grabación elegida
-  const [location, setLocation] = useState(draft?.location || '');
+  const [zone, setZone] = useState(draft?.zone || null);   // null = todo el mundo
+  const [zoneOpen, setZoneOpen] = useState(false);
   const [category, setCategory] = useState(draft?.category || 'otros');
   const [visibility, setVisibility] = useState(draft?.visibility || 'public');
   const [allowComments, setAllowComments] = useState(draft?.allowComments ?? true);
@@ -54,7 +57,6 @@ export function PublishScreen({ S, onClose, onPosted, onStory, onSearch, onNotes
   busyRef.current = !!progress;
   const input = useRef(null);
   const textRef = useRef(null);
-  const locRef = useRef(null);
   const filesRef = useRef(files);
   filesRef.current = files;
   useEffect(() => () => filesRef.current.forEach(f => f.url && URL.revokeObjectURL(f.url)), []);
@@ -140,7 +142,7 @@ export function PublishScreen({ S, onClose, onPosted, onStory, onSearch, onNotes
 
   const saveDraft = () => {
     try {
-      localStorage.setItem(DRAFT_KEY, JSON.stringify({ text, location, category, visibility, allowComments, inChannel }));
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({ text, zone, category, visibility, allowComments, inChannel }));
       toast?.(files.length || rec ? tr('Borrador guardado (las fotos y vídeos no se guardan)') : tr('Borrador guardado'));
     } catch { toast?.(tr('No se pudo guardar el borrador')); }
   };
@@ -152,7 +154,7 @@ export function PublishScreen({ S, onClose, onPosted, onStory, onSearch, onNotes
       if (rec) {
         setProgress(tr('Publicando…'));
         const title = text.trim().split('\n')[0].slice(0, 120);
-        await saveRecording(rec.id, { published: true, visibility, ...(title ? { title } : {}) });
+        await saveRecording(rec.id, { published: true, visibility, zone, ...(title ? { title } : {}) });
       } else {
         // Se suben hasta 3 a la vez
         const urls = new Array(files.length);
@@ -178,7 +180,7 @@ export function PublishScreen({ S, onClose, onPosted, onStory, onSearch, onNotes
         for (let g = 0; g < groups.length; g++) {
           setProgress(groups.length > 1 ? tr('Publicando {i} de {n}…', { i: g + 1, n: groups.length }) : tr('Publicando…'));
           const isVid = videos.includes(groups[g][0]);
-          const r = await api.createPost({ text: text.trim(), media: groups[g], category, visibility, location: location.trim(),
+          const r = await api.createPost({ text: text.trim(), media: groups[g], category, visibility, zone,
                                            allowComments, inChannel, reel: reel && isVid });
           onPosted?.(r.post, r.authors);
         }
@@ -239,7 +241,7 @@ export function PublishScreen({ S, onClose, onPosted, onStory, onSearch, onNotes
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 14, color: S.text }}>
               <button onClick={() => setEmojis(v => !v)} aria-label={tr('Emoji')} style={iconBtn}><Icon name="smile" size={22} /></button>
               <button onClick={() => insert('#')} aria-label={tr('Etiqueta')} style={{ ...iconBtn, fontSize: 22, fontWeight: 600, lineHeight: 1, color: S.text }}>#</button>
-              <button onClick={() => locRef.current?.focus()} aria-label={tr('Ubicación')} style={iconBtn}><Icon name="pin" size={22} /></button>
+              <button onClick={() => setZoneOpen(true)} aria-label={tr('Ubicación')} style={iconBtn}><Icon name="pin" size={22} /></button>
             </div>
             {emojis && (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, paddingTop: 8 }}>
@@ -295,7 +297,9 @@ export function PublishScreen({ S, onClose, onPosted, onStory, onSearch, onNotes
         <div>
           {row(<Icon name="pin" size={22} fill={S.red} color={S.red} />, tr('Ubicación'),
             <div style={{ position: 'relative', width: '46%' }}>
-              <input ref={locRef} value={location} onChange={e => setLocation(e.target.value)} maxLength={60} placeholder={tr('Añadir')} style={pill} />{chevron}
+              <button onClick={() => setZoneOpen(true)} style={{ ...pill, textAlign: 'left', cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {zone ? api.zoneLabel(zone) : tr('Todo el mundo')}
+              </button>{chevron}
             </div>)}
           {!rec && row(<Icon name="grid" size={21} fill={S.red} color={S.red} />, tr('Categoría'),
             <div style={{ position: 'relative', width: '46%' }}>
@@ -330,6 +334,8 @@ export function PublishScreen({ S, onClose, onPosted, onStory, onSearch, onNotes
 
       {/* Fuera de esta pantalla (zIndex 55): si no, la barra de abajo (60) tapaba los botones del editor */}
       {editing && createPortal(<MediaEditor kind={editing.type} src={editing.src} onCancel={closeEditor} onDone={applyEdit} />, document.body)}
+
+      {zoneOpen && <ZonePicker S={S} title={tr('¿Dónde se verá?')} value={zone} allowWorld onClose={() => setZoneOpen(false)} onPick={(z) => { setZone(z); setZoneOpen(false); }} />}
 
       {recs && (
         <Sheet S={S} onClose={() => setRecs(null)} title={tr('Elige una grabación')}>

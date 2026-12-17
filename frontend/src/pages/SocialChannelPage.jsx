@@ -21,6 +21,7 @@ import {
   PostDetail, Sheet, Confirm, PrimaryBtn, postTitle, shareText, chip, SHARE_BASE, RED, SocialLogo,
 } from '../components/SocialUI.jsx';
 import { PublishScreen } from '../components/SocialComposer.jsx';
+import { MyZoneSheet } from '../components/SocialZone.jsx';
 import { tr } from '../i18n';
 
 export default function SocialChannelPage() {
@@ -42,6 +43,7 @@ export default function SocialChannelPage() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
+  const [zoneOpen, setZoneOpen] = useState(false);
   const [composer, setComposer] = useState(false);
   const [savedOpen, setSavedOpen] = useState(false);
   const [blockedOpen, setBlockedOpen] = useState(false);
@@ -294,8 +296,9 @@ export default function SocialChannelPage() {
 
       {menuOpen && ch && <ChannelMenu S={S} ch={ch} toast={toast} onClose={() => setMenuOpen(false)} onEdit={() => setEditOpen(true)} onSaved={() => setSavedOpen(true)}
         onBlocked={async () => { const c = await loadChannel(); loadContent(c); }} />}
-      {adminOpen && ch && <AdminSheet S={S} ch={ch} toast={toast} onClose={() => setAdminOpen(false)} onEdit={() => setEditOpen(true)} onSaved={() => setSavedOpen(true)}
+      {adminOpen && ch && <AdminSheet S={S} ch={ch} toast={toast} onClose={() => setAdminOpen(false)} onZone={() => setZoneOpen(true)} onEdit={() => setEditOpen(true)} onSaved={() => setSavedOpen(true)}
         onEarnings={() => setEarningsOpen(true)} onBlocked={() => setBlockedOpen(true)} onDirectos={() => navigate('/directo')} />}
+      {zoneOpen && ch && <MyZoneSheet S={S} value={ch.zone} toast={toast} onClose={() => setZoneOpen(false)} onSaved={(zone) => setCh(x => ({ ...x, zone }))} />}
       {editOpen && ch && <EditChannelSheet S={S} ch={ch} user={user} toast={toast} onClose={() => setEditOpen(false)} onSaved={(c) => setCh(x => ({ ...x, ...c }))} />}
       {composer && <PublishScreen S={S} toast={toast} onClose={() => setComposer(false)}
         onStory={() => navigate('/social', { state: { story: true, publish: true } })} onSearch={() => navigate('/social', { state: { search: true } })}
@@ -385,7 +388,7 @@ function ContentTile({ S, item, isMe, onClick, onMore }) {
 }
 
 /** Administrar canal: ganancias, directos y grabaciones, editar, guardados, bloqueados y compartir */
-function AdminSheet({ S, ch, toast, onClose, onEdit, onSaved, onEarnings, onBlocked, onDirectos }) {
+function AdminSheet({ S, ch, toast, onClose, onEdit, onSaved, onEarnings, onBlocked, onDirectos, onZone }) {
   const row = (icon, text, sub, fn) => (
     <button key={text} onClick={() => { onClose(); fn(); }} style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 14, padding: '13px 18px', background: 'none', border: 'none',
              borderBottom: `1px solid ${S.border}`, color: S.text, cursor: 'pointer', textAlign: 'left' }}>
@@ -403,6 +406,7 @@ function AdminSheet({ S, ch, toast, onClose, onEdit, onSaved, onEarnings, onBloc
       {row('info', tr('Ganancias y retiradas'), tr('Lo que has ganado con tus directos de pago'), onEarnings)}
       {row('live', tr('Mis directos y grabaciones'), tr('Emitir, programar, precio y quién los ve'), onDirectos)}
       {row('edit', tr('Editar canal'), tr('Foto, portada, nombre, @usuario y descripción'), onEdit)}
+      {row('pin', tr('Mi zona'), ch.zone ? api.zoneLabel(ch.zone) : tr('Para ver lo que se publica solo para tu zona'), onZone)}
       {row('bookmark', tr('Mis guardados'), null, onSaved)}
       {row('block', tr('Bloqueados'), tr('Canales que has bloqueado en Social'), onBlocked)}
       {row('share', tr('Compartir canal'), null, share)}

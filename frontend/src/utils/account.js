@@ -42,6 +42,11 @@ export async function savePrivacy(patch) {
   }));
 }
 
+/** Email con el que se entra en la cuenta → string | null */
+export const getAccountEmail = async () => (await json(await fetch(`${BACKEND}/account/email`, { headers: await authHeaders() }))).email;
+export const requestEmailChange = async (email) => json(await fetch(`${BACKEND}/account/email`, { method: 'POST', headers: await authHeaders(), body: JSON.stringify({ email }) }));
+export const confirmEmailChange = async (code) => json(await fetch(`${BACKEND}/account/email`, { method: 'PUT', headers: await authHeaders(), body: JSON.stringify({ code }) }));
+
 export async function uploadAgenda(phones) {
   const user = useAuthStore.getState().user;
   if (!user?.id || !Array.isArray(phones)) return;

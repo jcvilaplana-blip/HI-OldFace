@@ -11,6 +11,8 @@
  *   comments(id, page) · addComment(id, text) · deleteComment(id)
  *   follow(userId, bell?) · unfollow(userId) · block(userId) · unblock(userId) · blocked() · report(kind, targetId, reason)
  *   notifications() · readNotifications()
+ *   zoneCountries() · zoneRegions(cc) · zoneCities(regionId, q) · locateZone() · saveZone(zone | null) · refreshMyZone(actual)
+ *                                    → ubicación: a quién va dirigida una publicación y en qué zona estoy yo
  *   uploadMedia(file)                → URL de /files/ (fotos reducidas a 1600 px; vídeos tal cual, máx. 150 MB)
  *
  * Cada publicación es "Público" (cualquier usuario de OldFace) o "Solo mis contactos": lo decide y lo comprueba el servidor.
@@ -71,6 +73,65 @@ export const blocked = () => get('/social/blocked');
 export const report = (kind, targetId, reason) => send('POST', '/social/report', { kind, targetId, reason });
 export const notifications = () => get('/social/notifications');
 export const readNotifications = () => send('POST', '/social/notifications/read');
+
+// ── Ubicación (2026-12-17): zona = { cc, region: { id, name } | null, city: { id, name } | null } ──
+export const zoneCountries = () => get('/social/zones/countries').then(d => d.countries);
+export const zoneRegions = (cc) => get('/social/zones/regions', { cc }).then(d => d.regions);
+export const zoneCities = (region, text) => get('/social/zones/cities', { region, q: text }).then(d => d.cities);
+export const saveZone = (zone) => send('PUT', '/social/zone', { zone }).then(d => d.zone);
+const countryNames = (() => { try { return new Intl.DisplayNames([LOCALE], { type: 'region' }); } catch { return null; } })();
+export const countryName = (cc) => { try { return countryNames?.of(cc) || cc; } catch { return cc; } };
+export const zoneLabel = (z) => [...new Set([z?.city?.name, z?.region?.name, z && countryName(z.cc)].filter(Boolean))].join(', ');
+
+const geoPlugin = async () => {
+  const { Capacitor } = await import('@capacitor/core');
+  return Capacitor.isNativePlatform() ? (await import('@capacitor/geolocation')).Geolocation : null;
+};
+const geoGranted = (p) => p.location === 'granted' || p.coarseLocation === 'granted';   // la aproximada basta
+/** 'granted' | 'prompt' | 'denied' */
+async function geoState() {
+  try {
+    const geo = await geoPlugin();
+    if (geo) { const p = await geo.checkPermissions(); return geoGranted(p) ? 'granted' : p.location === 'denied' ? 'denied' : 'prompt'; }
+    return (await navigator.permissions.query({ name: 'geolocation' })).state;
+  } catch { return 'denied'; }
+}
+/** Posición aproximada (~100 m): el servidor solo la usa para saber el municipio y no la guarda */
+async function roughPosition() {
+  const round = (c) => ({ lat: Math.round(c.latitude * 1000) / 1000, lng: Math.round(c.longitude * 1000) / 1000 });
+  const opts = { enableHighAccuracy: false, timeout: 12000, maximumAge: 300000 };
+  const geo = await geoPlugin();
+  if (geo) {
+    let p;
+    try { p = await geo.checkPermissions(); if (!geoGranted(p)) p = await geo.requestPermissions(); }
+    catch { throw new Error(tr('Activa la ubicación del móvil e inténtalo otra vez')); }
+    if (!geoGranted(p)) throw new Error(tr('OldFace no tiene permiso para usar tu ubicación. Puedes darlo en los ajustes del móvil o elegir la zona a mano.'));
+    try { return round((await geo.getCurrentPosition(opts)).coords); } catch { throw new Error(tr('No se pudo obtener tu ubicación')); }
+  }
+  if (!navigator.geolocation) throw new Error(tr('Ubicación no disponible'));
+  return new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(p => resolve(round(p.coords)),
+    (e) => reject(new Error(e.code === 1 ? tr('OldFace no tiene permiso para usar tu ubicación. Puedes darlo en los ajustes del móvil o elegir la zona a mano.') : tr('No se pudo obtener tu ubicación'))), opts));
+}
+/** Zona en la que estoy ahora (para rellenar el selector; no se guarda) */
+export const locateZone = async () => (await send('POST', '/social/zones/locate', await roughPosition())).zone;
+/** Guarda mi zona según el GPS */
+export const saveZoneHere = async () => (await send('PUT', '/social/zone', await roughPosition())).zone;
+
+const ZONE_ASKED = 'oldface-social-zone-asked';
+/**
+ * Al entrar en Social: mi zona al día. La elegida a mano se respeta; la del GPS se renueva cada 30 min. El permiso
+ * solo se pide solo la primera vez; después, desde el aviso o desde Administrar canal → Mi zona.
+ */
+export async function refreshMyZone(current) {
+  if (current?.source === 'manual' || (current && Date.now() - current.at < 30 * 60_000)) return current;
+  const state = await geoState();
+  if (state !== 'granted') {
+    let asked = true;
+    try { asked = !!localStorage.getItem(ZONE_ASKED); localStorage.setItem(ZONE_ASKED, '1'); } catch { /* sin almacenamiento */ }
+    if (state === 'denied' || asked) return current || null;
+  }
+  try { return await saveZoneHere(); } catch { return current || null; }
+}
 
 // ── Subir fotos y vídeos (como los estados: /chat/upload, en binario) ──
 const MAX_VIDEO = 150 * 1024 * 1024;

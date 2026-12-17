@@ -142,6 +142,8 @@ try {
   check('admin/features: valor que no es sí/no → 400', (await call('PUT', '/admin/features', { social: 'si' }, adm)).status === 400);
   check('admin/features: vacío → 400', (await call('PUT', '/admin/features', {}, adm)).status === 400);
   check('admin muestra Social', (await call('PUT', '/admin/features', { social: true }, adm)).body.social === true);
+  check('sesión del panel de comida: sin administrador o con sesión de usuario → 401; sin configurar → 503', (await call('POST', '/admin/delivery-token', {})).status === 401 && (await call('POST', '/admin/delivery-token', {}, as(A))).status === 401 && (await call('POST', '/admin/delivery-token', {}, adm)).status === 503);
+  check('Comida a domicilio: oculta por defecto y el administrador la muestra', f.delivery === false && (await call('PUT', '/admin/features', { delivery: true }, adm)).body.delivery === true);
   f = await feats();
   check('la app ve Social visible y Karaoke oculta', f.social === true && f.karaoke === false, JSON.stringify(f));
   await call('PUT', '/admin/features', { social: false, karaoke: true }, adm);
