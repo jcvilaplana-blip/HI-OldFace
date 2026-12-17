@@ -10,7 +10,7 @@ import { currentPosition } from '@oldface/utils/taxiApi';
 import { heartbeat } from '@oldface/utils/devices';
 import { handleBack } from '@oldface/utils/backHandler';
 import { tr } from '@oldface/i18n';
-import { Screen, Center, Btn, Spinner, Toast, plain, C, SOFT } from '@oldface/pages/delivery/ui.jsx';
+import { Screen, Header, Center, Btn, Spinner, Toast, plain, C, SOFT } from '@oldface/pages/delivery/ui.jsx';
 import Support from '@oldface/pages/delivery/Support.jsx';
 import { isNative, startPush, trackRider } from './native';
 import Login from './Login.jsx';
@@ -75,7 +75,7 @@ function Rider() {
     return () => sub?.remove();
   }, []);
 
-  if (!d) return <Center>{error ? <><p style={{ fontWeight: 600, margin: 0 }}>{error}</p><Btn style={{ width: 220 }} onClick={load}>{tr('Reintentar')}</Btn></> : <Spinner />}</Center>;
+  if (!d) return <><Header title="Riders OldFace" /><Center>{error ? <><p style={{ fontWeight: 600, margin: 0 }}>{error}</p><Btn style={{ width: 220 }} onClick={load}>{tr('Reintentar')}</Btn></> : <Spinner />}</Center></>;
   const p = { d, r: d.rider, options: d.options, call, load, say, pos, setTab, noPush, setRider: (rider) => setD(o => ({ ...o, rider })) };
   const connect = async () => { try { return await call('/online', 'PUT', { online: true, ...await currentPosition() }); } catch (e) { say(e.message, true); return false; } };
   const working = d.rider && ['approved', 'suspended'].includes(d.rider.status);

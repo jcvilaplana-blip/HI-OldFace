@@ -15,6 +15,12 @@ const write = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs
 if (!fs.existsSync(path.join(root, 'android/app/build.gradle'))) sh('npx cap add android');
 else sh('npx cap sync android');
 
+// ── Nombre en Android Studio y del APK (riders-oldface-debug.apk / -release.apk): así no se confunde con el de OldFace ──
+const NAME = 'riders-oldface', settings = path.join(root, 'android/settings.gradle'), gradle = path.join(root, 'android/app/build.gradle');
+const sg = fs.readFileSync(settings, 'utf8'), bg = fs.readFileSync(gradle, 'utf8');
+if (!sg.includes('rootProject.name')) fs.writeFileSync(settings, `rootProject.name = '${NAME}'\n${sg}`);
+if (!bg.includes('archivesName')) fs.writeFileSync(gradle, bg.replace(/(apply plugin: 'com.android.application'\r?\n)/, `$1\nbase { archivesName = '${NAME}' }\n`));
+
 // ── Permisos ──
 const manifest = path.join(main, 'AndroidManifest.xml');
 let xml = fs.readFileSync(manifest, 'utf8');
@@ -57,8 +63,11 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         channels();
-        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        // Sin esto Android pone su barra de título, con la imagen de arranque detrás. La ventana no se toca antes de super.onCreate
+        setTheme(R.style.AppTheme_NoActionBar);
         super.onCreate(savedInstanceState);
+        if (getSupportActionBar() != null) getSupportActionBar().hide();
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         getWindow().setStatusBarColor(0);
         getWindow().setNavigationBarColor(0);
         WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView()).setAppearanceLightStatusBars(false);   // la cabecera es azul

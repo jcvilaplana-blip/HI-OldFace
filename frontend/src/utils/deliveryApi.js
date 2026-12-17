@@ -31,6 +31,8 @@ async function request(path, { method = 'GET', body, raw, retried } = {}) {
     });
   } catch { throw new Error(tr('Error de conexión')); }
   if (res.status === 401 && !retried) return request(path, { method, body, raw, retried: true });
+  // Una página web en lugar de datos: el servidor de comida no está en marcha
+  if (res.ok && (res.headers.get('content-type') || '').includes('text/html')) throw Object.assign(new Error(tr('Este servicio no está disponible ahora. Inténtalo más tarde.')), { status: 503, data: {} });
   if (res.ok) return res;
   const data = await res.json().catch(() => ({}));
   throw Object.assign(new Error(data.error ? tr(data.error) : tr('Error de conexión')), { status: res.status, data });
